@@ -1,0 +1,98 @@
+package za.chessscan
+
+import android.app.Application
+import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.AndroidViewModel
+import za.chessscan.engine.ProcessTransport
+import za.chessscan.engine.UciEngine
+import za.chessscan.ui.ChessTheme
+import za.chessscan.ui.EditorScreen
+import za.chessscan.ui.MainScreen
+import za.chessscan.ui.ScanScreen
+import za.chessscan.vision.ScanCoordinator
+import java.io.File
+
+class PrefsSettings(ctx: Context) : SettingsStore {
+    private val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    override fun load(): Settings {
+        val d = Settings()
+        return Settings(
+            thinkSeconds = p.getInt("think", d.thinkSeconds), opponentElo = p.getInt("elo", d.opponentElo),
+            showHints = p.getBoolean("hints", d.showHints), lines = p.getInt("lines", d.lines),
+            saveSamples = p.getBoolean("samples", d.saveSamples),
+        )
+    }
+    override fun save(s: Settings) {
+        p.edit().putInt("think", s.thinkSeconds).putInt("elo", s.opponentElo).putBoolean("hints", s.showHints).putInt("lines", s.lines).putBoolean("samples", s.saveSamples).apply()
+    }
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val handler = Handler(Looper.getMainLooper())
+    val controller = AppController(
+        engineFactory = {
+            // The engine ships as libstockfish.so so that Android extracts it somewhere executable.
+            val bin = File(app.applicationInfo.nativeLibraryDir, "libstockfish.so")
+            if (!bin.exists()) null else {
+                val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+                UciEngine(ProcessTransport(listOf(bin.absolutePath)), threads = threads, hashMb = 64)
+            }
+        },
+        settingsStore = PrefsSettings(app),
+        post = { r -> if (Looper.myLooper() == Looper.getMainLooper()) r() else handler.post(r) },
+    ).also { it.start() }
+
+    val scan = ScanCoordinator(app)
+
+    init {
+        controller.onPhotoBoardConfirmed = { pos -> if (controller.state.value.settings.saveSamples) scan.saveSample(pos) }
+    }
+
+    override fun onCleared() { controller.shutdown() }
+}
+
+class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    private fun shareScans() {
+        val zip = vm.scan.zipSamples() ?: run { vm.controller.showMessage("No saved scans yet"); return }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", zip)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/zip"; putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(android.content.Intent.createChooser(send, "Share saved scans"))
+    }
+
+    override fun onStop() { super.onStop(); vm.controller.pause() }
+    override fun onStart() { super.onStart(); vm.controller.resume() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ChessTheme {
+                val state by vm.controller.state.collectAsState()
+                val editor = state.editor
+                BackHandler(enabled = editor != null) { vm.controller.editorCancel() }
+                BackHandler(enabled = editor == null && state.scan != null) { vm.scan.clear(); vm.controller.closeScan() }
+                when {
+                    editor != null -> EditorScreen(editor, vm.controller)
+                    state.scan != null -> ScanScreen(vm.controller, vm.scan)
+                    else -> MainScreen(state, vm.controller, onScan = { vm.scan.clear(); vm.controller.openScan() },
+                        savedScans = { vm.scan.sampleCount() }, onShareScans = ::shareScans)
+                }
+            }
+        }
+    }
+}

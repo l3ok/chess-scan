@@ -1,0 +1,231 @@
+package za.chessscan.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import za.chessscan.*
+import za.chessscan.chess.*
+import za.chessscan.engine.Eval
+
+fun describe(eval: Eval): String = when {
+    eval.mate != null -> if (eval.mate > 0) "White mates in ${eval.mate}" else "Black mates in ${-eval.mate}"
+    kotlin.math.abs(eval.cp) < 25 -> "Equal position"
+    else -> {
+        val side = if (eval.cp > 0) "White" else "Black"
+        val a = kotlin.math.abs(eval.cp)
+        when {
+            a < 80 -> "$side is slightly better"
+            a < 200 -> "$side is better"
+            a < 500 -> "$side is clearly better"
+            else -> "$side is winning"
+        }
+    }
+}
+
+@Composable
+fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}) {
+    var showNewGame by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    val pos = state.position
+    val analysis = state.analysis
+    val best = analysis?.lines?.firstOrNull()?.eval
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        state.message?.let { snackbar.showSnackbar(it); c.dismissMessage() }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onScan, modifier = Modifier.weight(1f)) { Text("Scan photo", maxLines = 1) }
+                    FilledTonalButton(onClick = { showNewGame = true }, modifier = Modifier.weight(1f)) { Text("New game", maxLines = 1) }
+                    FilledTonalButton(onClick = { c.openEditor() }, modifier = Modifier.weight(1f)) { Text("Edit board", maxLines = 1) }
+                }
+            }
+        },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Chess Scan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showSettings = true }) { Text("Settings") }
+            }
+
+            Banner(state)
+
+            ScoreHeader(best, analysis?.depth ?: 0, state)
+            EvalBar(best)
+
+            val arrows = remember(analysis) {
+                analysis?.lines.orEmpty().mapNotNull { l ->
+                    val m = Move.fromUci(l.moves.first()) ?: return@mapNotNull null
+                    BoardArrow(m.from, m.to, LineColors[(l.rank - 1).coerceIn(0, 4)], l.rank.toString())
+                }
+            }
+            BoardView(
+                board = remember(pos) { pos.board.toList() },
+                flipped = state.flipped,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                lastMove = state.game.lastMove,
+                selected = state.selected,
+                targets = state.targets,
+                checkSquare = if (state.problems.isEmpty() && pos.isInCheck()) pos.kingSquare(pos.whiteToMove) else -1,
+                arrows = arrows,
+                onTap = c::onSquareTap,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Next to move:", style = MaterialTheme.typography.labelLarge)
+                FilterChip(selected = pos.whiteToMove, onClick = { c.setSideToMove(true) }, label = { Text("White") })
+                FilterChip(selected = !pos.whiteToMove, onClick = { c.setSideToMove(false) }, label = { Text("Black") })
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { c.flipBoard() }) { Text("Flip") }
+                TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("Undo") }
+            }
+
+            BestMoves(state, c)
+
+            if (state.game.moves.isNotEmpty()) {
+                Text(state.game.moveText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
+            }
+            state.vsEngine?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Playing ${if (it.userWhite) "White" else "Black"} against Stockfish (about ${it.elo} Elo)",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { c.endEngineGame() }) { Text("Stop playing") }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    state.promotion?.let { PromotionDialog(pos.whiteToMove, onPick = c::choosePromotion, onCancel = c::cancelPromotion) }
+    if (showNewGame) NewGameDialog(state.settings.opponentElo, onDismiss = { showNewGame = false }) { white, opening, vs, elo ->
+        showNewGame = false
+        c.updateSettings(state.settings.copy(opponentElo = elo))
+        c.newGame(white, opening, vs, elo)
+    }
+    if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans)
+}
+
+@Composable
+private fun Banner(state: UiState) {
+    val texts = ArrayList<Pair<String, Boolean>>()   // text, isError
+    when (state.engineStatus) {
+        EngineStatus.MISSING -> texts.add("The chess engine is not installed in this build, so there is no analysis." to true)
+        EngineStatus.FAILED -> texts.add("The engine stopped. Make a move or change the position to restart it." to true)
+        else -> {}
+    }
+    state.problems.forEach { texts.add(it to true) }
+    state.result?.let { texts.add(it to false) }
+    texts.forEach { (t, err) ->
+        Surface(
+            color = if (err) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth(),
+        ) { Text(t, Modifier.padding(10.dp), style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable
+private fun ScoreHeader(best: Eval?, depth: Int, state: UiState) {
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            best?.text() ?: "–", fontSize = 40.sp, fontWeight = FontWeight.Bold, lineHeight = 44.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Column(Modifier.padding(bottom = 6.dp)) {
+            Text(
+                when {
+                    best != null -> describe(best)
+                    state.engineToMove && state.thinking -> "Engine is thinking…"
+                    state.problems.isNotEmpty() || state.result != null -> "No evaluation"
+                    state.engineStatus == EngineStatus.READY || state.engineStatus == EngineStatus.STARTING -> "Analysing…"
+                    else -> "No evaluation"
+                },
+                style = MaterialTheme.typography.titleSmall,
+            )
+            val a = state.analysis
+            Text(
+                buildString {
+                    append("Positive = White ahead (pawns)")
+                    if (a != null && a.depth > 0) append(" · depth ${a.depth}")
+                },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+    }
+}
+
+@Composable
+fun EvalBar(eval: Eval?) {
+    val share = (eval?.whiteShare() ?: 0.5).coerceIn(0.03, 0.97)
+    Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xFF222222))) {
+        Box(Modifier.weight(share.toFloat()).fillMaxHeight().background(Color(0xFFF2F2F2)))
+        Box(Modifier.weight((1 - share).toFloat()).fillMaxHeight())
+    }
+}
+
+@Composable
+private fun BestMoves(state: UiState, c: AppController) {
+    val a = state.analysis
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Best moves", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (state.thinking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        else if (a != null) Text("done", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+    }
+    if (a == null || a.lines.isEmpty()) {
+        Text(
+            when {
+                state.engineToMove -> "Waiting for the engine's reply…"
+                state.problems.isNotEmpty() -> "Fix the position to get suggestions."
+                state.result != null -> "Game over."
+                state.vsEngine != null && !state.settings.showHints -> "Hints are off (Settings)."
+                else -> "Thinking…"
+            },
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,
+        )
+        return
+    }
+    val pos = state.position
+    for (line in a.lines) {
+        val pv = remember(a.depth, line, pos) { PvFormat.format(pos, line.moves) } ?: continue
+        val color = LineColors[(line.rank - 1).coerceIn(0, 4)]
+        Surface(
+            shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth().clickable(enabled = !state.engineToMove) { c.playSuggestion(line.rank) },
+        ) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                    Text(line.rank.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(pv.firstSan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(pv.text, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.secondary)
+                }
+                Text(line.eval.text(), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            }
+        }
+    }
+    Text("Tap a suggestion to play it. Scores are from White's side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+}

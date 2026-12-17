@@ -1,0 +1,127 @@
+package za.chessscan.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import za.chessscan.Settings
+import za.chessscan.chess.*
+
+@Composable
+fun PromotionDialog(white: Boolean, onPick: (Int) -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+        title = { Text("Promote to") },
+        text = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                for (t in listOf(QUEEN, ROOK, BISHOP, KNIGHT)) {
+                    Image(
+                        painterResource(pieceDrawable(makePiece(t, white))), contentDescription = null,
+                        modifier = Modifier.size(56.dp).clickable { onPick(t) },
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun NewGameDialog(defaultElo: Int, onDismiss: () -> Unit, onStart: (userWhite: Boolean, Opening, playEngine: Boolean, elo: Int) -> Unit) {
+    var side by remember { mutableStateOf("White") }   // White / Black / Random
+    var playEngine by remember { mutableStateOf(true) }
+    var elo by remember { mutableFloatStateOf(defaultElo.toFloat()) }
+    var opening by remember { mutableStateOf(Openings.NONE) }
+    var showAll by remember { mutableStateOf(false) }
+    val userWhiteForList = side != "Black"
+    val list = if (showAll) Openings.all else Openings.forSide(userWhiteForList)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New game") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("I play as", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (s in listOf("White", "Black", "Random")) FilterChip(selected = side == s, onClick = { side = s; opening = Openings.NONE }, label = { Text(s) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Play against Stockfish", Modifier.weight(1f))
+                    Switch(checked = playEngine, onCheckedChange = { playEngine = it })
+                }
+                if (playEngine) {
+                    Text("Opponent strength: about ${elo.toInt()} Elo", style = MaterialTheme.typography.bodySmall)
+                    Slider(value = elo, onValueChange = { elo = it }, valueRange = 1320f..3190f, steps = 0)
+                }
+                Text(
+                    if (showAll) "Opening (all)" else if (userWhiteForList) "Opening (White's choices)" else "Opening (Black's defences)",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                LazyColumn(Modifier.heightIn(max = 230.dp)) {
+                    items(listOf(Openings.NONE) + list) { o ->
+                        Row(Modifier.fillMaxWidth().clickable { opening = o }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = opening == o, onClick = { opening = o })
+                            Column {
+                                Text(o.name, style = MaterialTheme.typography.bodyMedium)
+                                if (o.moves.isNotEmpty()) Text(o.moves, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = { showAll = !showAll; opening = Openings.NONE }) { Text(if (showAll) "Only my side's openings" else "Show all openings") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val white = when (side) { "White" -> true; "Black" -> false; else -> kotlin.random.Random.nextBoolean() }
+                onStart(white, opening, playEngine, elo.toInt())
+            }) { Text("Start") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Settings) -> Unit, savedScans: Int = 0, onShareScans: () -> Unit = {}) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Settings") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Think time per position", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, secs) in listOf("3 s" to 3, "10 s" to 10, "30 s" to 30, "Until I move" to 0)) {
+                        FilterChip(selected = settings.thinkSeconds == secs, onClick = { onChange(settings.copy(thinkSeconds = secs)) }, label = { Text(label) })
+                    }
+                }
+                Text("Longer = stronger suggestions, but uses more battery.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Text("Moves to suggest", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (n in listOf(1, 3, 5)) FilterChip(selected = settings.lines == n, onClick = { onChange(settings.copy(lines = n)) }, label = { Text("$n") })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show suggestions while I play the engine", Modifier.weight(1f))
+                    Switch(checked = settings.showHints, onCheckedChange = { onChange(settings.copy(showHints = it)) })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Keep scanned photos on this phone")
+                        Text("Photo, corner positions and the board you confirmed, so recognition can be retrained on your own set. Nothing is uploaded unless you share it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    }
+                    Switch(checked = settings.saveSamples, onCheckedChange = { onChange(settings.copy(saveSamples = it)) })
+                }
+                if (savedScans > 0) TextButton(onClick = onShareScans) { Text("Share $savedScans saved scan${if (savedScans == 1) "" else "s"} (zip)") }
+            }
+        },
+    )
+}

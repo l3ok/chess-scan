@@ -1,0 +1,80 @@
+name: Release
+
+# Push a tag like v2 to build, test and publish chess-scan-v2.apk as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release number (e.g. 2); creates tag v<number> if the run is manual'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then N="${{ github.event.inputs.version }}"; else N="${GITHUB_REF_NAME#v}"; fi
+          case "$N" in ''|*[!0-9]*) echo "Version must be a whole number, got '$N'"; exit 1;; esac
+          echo "n=$N" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Fetch the Stockfish engine (official Android arm64 build, ~100 MB)
+        run: scripts/fetch-stockfish.sh sf_19
+
+      # Optional: keep the same signing key as earlier builds so the app updates in place. Create the secret with
+      #   base64 -w0 ~/.android/debug.keystore | gh secret set ANDROID_KEYSTORE_B64
+      # Without it CI signs with a fresh debug key (fine for a first install, but it cannot update an app signed by another key).
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > ~/.android/debug.keystore; echo "Using the stored signing key"; else echo "::warning::ANDROID_KEYSTORE_B64 not set: signing with a temporary debug key"; fi
+
+      - name: Test and build
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease -PappVersion=${{ steps.ver.outputs.n }}
+
+      - name: Name the APK
+        id: apk
+        run: |
+          APK="chess-scan-v${{ steps.ver.outputs.n }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          echo "file=$APK" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$APK" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "cert=$($ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK" | grep 'SHA-1' | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.ver.outputs.n }}"
+          NOTES="Chess Scan $TAG (arm64, Android 10+).
+
+          sha256: ${{ steps.apk.outputs.sha }}
+          ${{ steps.apk.outputs.cert }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${{ steps.apk.outputs.file }}" --clobber
+          else
+            gh release create "$TAG" "${{ steps.apk.outputs.file }}" --title "$TAG" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi

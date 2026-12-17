@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+*.apk
+*.log
+training/data/
+training/runs/
+app/src/main/jniLibs/
+training/pieces/

@@ -1,0 +1,113 @@
+package za.chessscan.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.robolectric.RobolectricTestRunner
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import za.chessscan.*
+import za.chessscan.chess.*
+import za.chessscan.engine.Analysis
+import za.chessscan.engine.Eval
+import za.chessscan.engine.PvLine
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h1100dp-xhdpi")
+class ScreenshotTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun shot(name: String, content: @Composable () -> Unit) {
+        val dir = System.getenv("SHOT_DIR") ?: return
+        File(dir).mkdirs()
+        rule.mainClock.autoAdvance = false
+        rule.setContent(content)
+        rule.mainClock.advanceTimeBy(1500)
+        val w = 822; val h = 2200
+        val v = rule.activity.window.decorView
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        v.layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        FileOutputStream(File(dir, "$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun analysisFor(game: Game, lines: List<Triple<String, Int, Int?>>): Analysis =
+        Analysis(1, game.position.toFen(), game.position.whiteToMove, 24,
+            lines.mapIndexed { i, (uci, cp, mate) -> PvLine(i + 1, 24, Eval(cp, mate), listOf(uci) + pv(game.position, uci)) }, nps = 1_200_000)
+
+    /** A plausible continuation: just let the first legal replies follow so the SAN text has something to show. */
+    private fun pv(pos: Position, first: String): List<String> {
+        val out = ArrayList<String>(); var p = pos
+        val m = p.parseUci(first) ?: return out
+        p = p.play(m)
+        repeat(5) { p.legalMoves().firstOrNull()?.let { out.add(it.uci); p = p.play(it) } }
+        return out
+    }
+
+    private val controller = AppController(engineFactory = { null })
+
+    @Test fun mainScreenWithTopFive() {
+        val g = Openings.all.first { it.name == "Italian Game" }.toGame()
+        val a = analysisFor(g, listOf(Triple("g8f6", -25, null), Triple("f8c5", -18, null), Triple("d7d6", -40, null), Triple("c6d4", -60, null), Triple("h7h6", -75, null)))
+        val state = UiState(game = g, analysis = a, engineStatus = EngineStatus.READY, thinking = true)
+        shot("main-top5") { ChessTheme { MainScreen(state, controller, onScan = {}) } }
+    }
+
+    @Test fun mainScreenFlippedMate() {
+        val g = Game.from(Position.fromFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"))
+        val a = analysisFor(g, listOf(Triple("a1a8", 0, 1)))
+        val state = UiState(game = g, analysis = a, flipped = true, engineStatus = EngineStatus.READY, selected = squareFromName("a1"), targets = setOf(squareFromName("a8"), squareFromName("a2")))
+        shot("main-mate-flipped") { ChessTheme { MainScreen(state, controller, onScan = {}) } }
+    }
+
+    @Test fun invalidAndMissingEngine() {
+        val g = Game.from(Position.fromFen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1").let { it.with(board = it.board.also { b -> b[squareFromName("e5")] = makePiece(ROOK, true) }) })
+        val state = UiState(game = g, engineStatus = EngineStatus.MISSING, problems = PositionValidator.validate(g.position))
+        shot("main-problems") { ChessTheme { MainScreen(state, controller, onScan = {}) } }
+    }
+
+    @Test fun editorScreen() {
+        val p = Position.start
+        val e = EditorState(p.board.toList(), true, p.castling, -1, tool = makePiece(QUEEN, true), fromPhoto = true, suspect = setOf(squareFromName("d4"), squareFromName("g7")))
+        shot("editor") { ChessTheme { EditorScreen(e, controller) } }
+    }
+
+    private fun fakePhoto(): za.chessscan.vision.ScanSession {
+        val w = 800; val h = 600
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val paint = android.graphics.Paint()
+        paint.color = 0xFFD8D2C4.toInt(); cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        val s = 60f; val x0 = 160f; val y0 = 60f
+        for (r in 0 until 8) for (c in 0 until 8) {
+            paint.color = if ((r + c) % 2 == 0) 0xFFEEEED2.toInt() else 0xFF769656.toInt()
+            cv.drawRect(x0 + c * s + r * 3, y0 + r * s, x0 + (c + 1) * s + r * 3, y0 + (r + 1) * s, paint)
+        }
+        val px = IntArray(w * h); bmp.getPixels(px, 0, w, 0, 0, w, h)
+        val sess = za.chessscan.vision.ScanSession(bmp, za.chessscan.vision.ArrayPixels(w, h, px))
+        sess.corners = listOf(za.chessscan.vision.Pt(x0.toDouble() + 6, y0.toDouble()), za.chessscan.vision.Pt(x0 + 8.0 * s + 6, y0.toDouble()),
+            za.chessscan.vision.Pt(x0 + 8.0 * s + 24, y0 + 8.0 * s), za.chessscan.vision.Pt(x0.toDouble() + 24, y0 + 8.0 * s))
+        return sess
+    }
+
+    @Test fun scanChooser() {
+        val coord = za.chessscan.vision.ScanCoordinator(rule.activity)
+        shot("scan-chooser") { ChessTheme { ScanScreen(controller, coord) } }
+    }
+
+    @Test fun scanAdjust() {
+        val coord = za.chessscan.vision.ScanCoordinator(rule.activity)
+        coord.adopt(fakePhoto())
+        shot("scan-adjust") { ChessTheme { ScanScreen(controller, coord) } }
+    }
+}
