@@ -13,6 +13,16 @@ const MAX_MESSAGE = 200;
 /** One Durable Object per game: the referee. Holds the moves, checks every move, runs the clock. */
 export class Game extends DurableObject {
 	private g: GameData | null = null;
+	/** Recent message times per socket (in memory; a hibernating object simply starts counting again). */
+	private recent = new WeakMap<WebSocket, number[]>();
+
+	/** True when this socket is sending too fast: over 12 messages in 5 s are ignored, over 40 close the socket. */
+	private tooFast(ws: WebSocket, now: number): boolean {
+		const list = (this.recent.get(ws) ?? []).filter((t) => now - t < 5_000);
+		list.push(now); this.recent.set(ws, list);
+		if (list.length > 40) { try { ws.close(4008, "too many messages"); } catch {} return true; }
+		return list.length > 12;
+	}
 
 	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
 		super(ctx, env);
@@ -80,23 +90,26 @@ export class Game extends DurableObject {
 		if (request.headers.get("upgrade") !== "websocket") return err("Expected a WebSocket", 426);
 		if (url.searchParams.get("v") !== String(PROTOCOL)) return err("Please update Chess Scan to play online", 426);
 		if (!g) return err("Game not found", 404);
-		const seat = seatOf(g, url.searchParams.get("s"));
+		// The seat secret travels in the Sec-WebSocket-Protocol header ("seat.<secret>"), not in the URL, so it does not end up in logs.
+		const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((x) => x.trim()).find((x) => x.startsWith("seat."));
+		const seat = seatOf(g, offered ? offered.slice(5) : null);
 		if (!seat) return err("Not a player in this game", 403);
 		const pair = new WebSocketPair();
 		const [client, server] = [pair[0], pair[1]];
 		for (const old of this.ctx.getWebSockets(seat)) { try { old.close(4001, "replaced"); } catch {} }
 		this.ctx.acceptWebSocket(server, [seat]);
 		this.broadcast();
-		return new Response(null, { status: 101, webSocket: client });
+		return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": offered! } });
 	}
 
 	webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
 		const g = this.g;
 		const seat = this.ctx.getTags(ws)[0] as Color | undefined;
 		if (!g || !seat || typeof message !== "string" || message.length > MAX_MESSAGE) return;
+		const now = Date.now();
+		if (this.tooFast(ws, now)) return;
 		let m: { t?: string; uci?: string };
 		try { m = JSON.parse(message); } catch { return; }
-		const now = Date.now();
 		if (tick(g, now)) { this.save(); this.broadcast(); return; }
 		let out;
 		switch (m.t) {
@@ -213,6 +226,15 @@ async function body(request: Request): Promise<any | null> {
 	try { return JSON.parse(text || "{}"); } catch { return null; }
 }
 
+/** Rate-limit key for an address: IPv6 users get a whole /64 (they can switch addresses inside it for free). */
+export function ipKey(ip: string): string {
+	if (!ip.includes(":")) return ip;
+	const [head, tail = ""] = ip.split("::");
+	const a = head ? head.split(":") : [], b = tail ? tail.split(":") : [];
+	const groups = ip.includes("::") ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b] : a;
+	return groups.slice(0, 4).map((x) => x.toLowerCase().padStart(4, "0")).join(":") + "::/64";
+}
+
 export default {
 	async fetch(request: Request, _env: Cloudflare.Env, ctx: ExecutionContext): Promise<Response> {
 		const url = new URL(request.url);
@@ -220,7 +242,12 @@ export default {
 		const ip = request.headers.get("cf-connecting-ip") ?? "local";
 		// No limits for local `cf dev` (its Host is localhost, which production traffic can never carry: the only route is the real hostname).
 		const local = url.hostname === "localhost";
-		const limited = async (kind: string, limit: number) => !local && !(await ctx.exports.Limiter.getByName(ip).hit(kind, limit, 60_000));
+		// Per-address limits, plus a global circuit breaker per kind so a crowd of addresses cannot run up the bill unnoticed.
+		const GLOBAL: Record<string, number> = { create: 120, join: 600, lobby: 300, ws: 3000 };
+		const limited = async (kind: string, limit: number) =>
+			!local &&
+			(!(await ctx.exports.Limiter.getByName(ipKey(ip)).hit(kind, limit, 60_000)) ||
+				!(await ctx.exports.Limiter.getByName("global").hit(kind, GLOBAL[kind], 60_000)));
 
 		if (request.method === "GET" && path === "/") {
 			return page(`<h1>Chess Scan</h1><p>Play chess against friends from the Chess Scan app.</p><a class="b" href="${RELEASES}">Get the app</a>`);

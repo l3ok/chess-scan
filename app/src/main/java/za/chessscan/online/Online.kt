@@ -120,8 +120,10 @@ class HttpOnlineApi(private val baseUrl: String = DEFAULT_SERVER) : OnlineApi {
     override fun join(code: String) = seat(post("/api/join", JSONObject().put("code", code)))
     override fun inviteLink(code: String) = "$baseUrl/j/$code"
 
-    private fun open(url: String, listener: ConnectionListener): Connection {
-        val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+    /** [seatSecret] goes in the Sec-WebSocket-Protocol header (not the URL) so it never lands in a log. */
+    private fun open(url: String, seatSecret: String?, listener: ConnectionListener): Connection {
+        val req = Request.Builder().url(url).apply { if (seatSecret != null) header("Sec-WebSocket-Protocol", "seat.$seatSecret") }.build()
+        val ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen()
             override fun onMessage(webSocket: WebSocket, text: String) = listener.onMessage(text)
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.onClosed(null, reason)
@@ -134,8 +136,8 @@ class HttpOnlineApi(private val baseUrl: String = DEFAULT_SERVER) : OnlineApi {
     }
 
     private val ws get() = baseUrl.replaceFirst("http", "ws")
-    override fun connectGame(seat: Seat, listener: ConnectionListener) = open("$ws/ws/${seat.code}?v=$PROTOCOL&s=${seat.secret}", listener)
-    override fun connectLobby(clockKey: String, listener: ConnectionListener) = open("$ws/ws/lobby?v=$PROTOCOL&clock=${URLEncoder.encode(clockKey, "UTF-8")}", listener)
+    override fun connectGame(seat: Seat, listener: ConnectionListener) = open("$ws/ws/${seat.code}?v=$PROTOCOL", seat.secret, listener)
+    override fun connectLobby(clockKey: String, listener: ConnectionListener) = open("$ws/ws/lobby?v=$PROTOCOL&clock=${URLEncoder.encode(clockKey, "UTF-8")}", null, listener)
 
     companion object { const val DEFAULT_SERVER = "https://chess.annandale.me" }
 }

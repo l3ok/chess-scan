@@ -5,7 +5,10 @@ const wsBase = base.replace(/^http/, "ws");
 const post = async (p, b) => { const r = await fetch(base + p, { method: "POST", body: JSON.stringify(b) }); return { status: r.status, body: await r.json() }; };
 
 function client(url) {
-	const ws = new WebSocket(url);
+	// The seat secret is sent as a WebSocket subprotocol ("seat.<secret>"), not in the URL.
+	const m = url.match(/[?&]s=([0-9a-f]+)/);
+	const clean = url.replace(/[?&]s=[0-9a-f]+/, "").replace("?&", "?").replace(/\?$/, "");
+	const ws = m ? new WebSocket(clean, ["seat." + m[1]]) : new WebSocket(clean);
 	const queue = [], waiters = [];
 	ws.onmessage = (e) => { const m = JSON.parse(e.data); const w = waiters.shift(); w ? w(m) : queue.push(m); };
 	return {
@@ -22,9 +25,12 @@ function client(url) {
 }
 
 import http from "node:http";
-const upgradeStatus = (path) => new Promise((res, rej) => {
+import https from "node:https";
+const upgradeStatus = (path, secret) => new Promise((res, rej) => {
 	const u = new URL(base + path);
-	const r = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" } });
+	const headers = { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" };
+	if (secret) headers["Sec-WebSocket-Protocol"] = "seat." + secret;
+	const r = (u.protocol === "https:" ? https : http).request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, headers });
 	r.on("response", (resp) => res(resp.statusCode)); r.on("upgrade", (resp, sock) => { sock.destroy(); res(resp.statusCode); }); r.on("error", rej); r.end();
 });
 
@@ -63,9 +69,11 @@ assert.deepEqual(s.result, { winner: "b", reason: "checkmate" }); assert.equal(s
 W2.ws.close();
 
 // --- wrong secret and old protocol are refused
-assert.equal(await upgradeStatus(`/ws/${code}?v=1&s=nope`), 403);
-assert.equal(await upgradeStatus(`/ws/${code}?v=0&s=${c.body.secret}`), 426);
-assert.equal(await upgradeStatus(`/ws/AAAAAA?v=1&s=x`), 404);
+assert.equal(await upgradeStatus(`/ws/${code}?v=1`, "nope"), 403);
+assert.equal(await upgradeStatus(`/ws/${code}?v=1`), 403);                       // no secret at all
+assert.equal(await upgradeStatus(`/ws/${code}?v=1&s=${c.body.secret}`), 403);    // the URL no longer carries the secret
+assert.equal(await upgradeStatus(`/ws/${code}?v=0`, c.body.secret), 426);
+assert.equal(await upgradeStatus(`/ws/AAAAAA?v=1`, "x"), 404);
 
 // --- resign and draw by agreement
 {
@@ -96,6 +104,19 @@ assert.equal(await upgradeStatus(`/ws/AAAAAA?v=1&s=x`), 404);
 	await Promise.all([P1.open, P2.open]);
 	assert.equal((await P1.next((m) => m.t === "state" && m.opponentConnected)).status, "active");
 	other.ws.close(); P1.ws.close(); P2.ws.close();
+}
+
+// --- a socket that floods is cut off, the game itself is unharmed
+{
+	const a = await post("/api/create", {}); const b = await post("/api/join", { code: a.body.code });
+	const F = client(`${wsBase}/ws/${a.body.code}?v=1&s=${a.body.secret}`), G = client(`${wsBase}/ws/${a.body.code}?v=1&s=${b.body.secret}`);
+	await Promise.all([F.open, G.open]); await F.next((m) => m.status === "active");
+	const closed = new Promise((res) => (F.ws.onclose = (e) => res(e.code)));
+	for (let i = 0; i < 80; i++) F.send({ t: "draw" });
+	assert.equal(await Promise.race([closed, new Promise((r) => setTimeout(() => r("open"), 3000))]), 4008);
+	const again = client(`${wsBase}/ws/${a.body.code}?v=1&s=${a.body.secret}`); await again.open;
+	assert.equal((await again.next((m) => m.t === "state")).status, "active");
+	[G.ws, again.ws].forEach((w) => w.close());
 }
 
 // --- invite page
