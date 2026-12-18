@@ -10,3 +10,4 @@ training/data/
 training/runs/
 app/src/main/jniLibs/
 training/pieces/
+__pycache__/
