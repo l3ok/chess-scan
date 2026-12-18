@@ -28,6 +28,32 @@ class MemorySettings(private var s: Settings = Settings()) : SettingsStore {
 }
 
 data class VsEngine(val userWhite: Boolean, val elo: Int)
+
+/** STUDY: step through the line yourself. PRACTICE: play your side from memory, hints allowed. TEST: same, no hints. */
+enum class LearnMode { STUDY, PRACTICE, TEST }
+
+/** Learn-the-opening session: the user must find the book move for their side; the other side's moves are played automatically. */
+data class LearnState(
+    val opening: Opening,
+    val line: List<Move>,
+    val userWhite: Boolean,
+    val mode: LearnMode,
+    /** Plies of the line already on the board. */
+    val index: Int = 0,
+    val mistakes: Int = 0,
+    val hints: Int = 0,
+    /** Wrong tries on the move currently being asked. */
+    val wrongTries: Int = 0,
+    /** Book move to draw as an arrow (hint). */
+    val hint: Move? = null,
+    val feedback: String? = null,
+) {
+    val finished: Boolean get() = index >= line.size
+    val userTurn: Boolean get() = !finished && mode != LearnMode.STUDY && (index % 2 == 0) == userWhite
+    /** How many of the user's own moves the line contains, and how many are done. */
+    val userMovesTotal: Int get() = (line.size + (if (userWhite) 1 else 0)) / 2
+    val userMovesDone: Int get() = (index + (if (userWhite) 1 else 0)) / 2
+}
 enum class EngineStatus { STARTING, READY, MISSING, FAILED }
 data class PendingPromotion(val from: Int, val to: Int)
 
@@ -63,6 +89,7 @@ data class UiState(
     val result: String? = null,
     val message: String? = null,
     val scan: ScanUi? = null,
+    val learn: LearnState? = null,
 ) {
     val position: Position get() = game.position
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
@@ -146,6 +173,11 @@ class AppController(
     private fun refresh() {
         engine?.stop()
         val s = _state.value
+        if (s.learn != null) {   // learning an opening: no engine involvement
+            requestId++
+            _state.update { it.copy(analysis = null, thinking = false, problems = emptyList(), result = null) }
+            return
+        }
         val pos = s.game.position
         val problems = PositionValidator.validate(pos)
         val result = if (problems.isEmpty()) resultText(s.game) else null
@@ -193,6 +225,7 @@ class AppController(
     fun onSquareTap(sq: Int) {
         val s = _state.value
         if (s.promotion != null || s.editor != null || s.result != null || s.problems.isNotEmpty() || s.engineToMove) return
+        if (s.learn != null && !s.learn.userTurn) return
         val pos = s.position
         val sel = s.selected
         if (sel != null && sq in s.targets) {
@@ -218,6 +251,7 @@ class AppController(
     fun cancelPromotion() = _state.update { it.copy(promotion = null, selected = null, targets = emptySet()) }
 
     fun playMove(m: Move) {
+        if (_state.value.learn != null) { learnMove(m); return }
         _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
         refresh()
     }
@@ -233,7 +267,7 @@ class AppController(
 
     fun undo() {
         val s = _state.value
-        if (s.game.moves.isEmpty()) return
+        if (s.learn != null || s.game.moves.isEmpty()) return
         var g = s.game.undo()
         val vs = s.vsEngine
         if (vs != null && g.moves.isNotEmpty() && g.position.whiteToMove != vs.userWhite) g = g.undo()
@@ -248,7 +282,7 @@ class AppController(
         val s = _state.value
         if (s.position.whiteToMove == white) return
         val p = PositionValidator.sanitized(s.position.withTurn(white))
-        _state.update { it.copy(game = Game.from(p), selected = null, targets = emptySet(), promotion = null) }
+        _state.update { it.copy(game = Game.from(p), selected = null, targets = emptySet(), promotion = null, learn = null) }
         refresh()
     }
 
@@ -258,7 +292,7 @@ class AppController(
         val g = opening.toGame()
         _state.update {
             it.copy(
-                game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null, editor = null, scan = null,
+                game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null, editor = null, scan = null, learn = null,
                 vsEngine = if (playEngine) VsEngine(userWhite, elo) else null,
                 message = null,
             )
@@ -269,6 +303,109 @@ class AppController(
     /** Stop playing the engine but keep the position (continue as free analysis). */
     fun endEngineGame() {
         _state.update { it.copy(vsEngine = null) }
+        refresh()
+    }
+
+
+    // ---- learn an opening --------------------------------------------------------------------------------------
+
+    fun startLearning(opening: Opening, userWhite: Boolean, mode: LearnMode) {
+        val line = opening.toGame().moves.map { it.move }
+        if (line.isEmpty()) return
+        val (l, g) = autoReply(LearnState(opening, line, userWhite, mode), Game.new())
+        _state.update {
+            it.copy(
+                game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null,
+                editor = null, scan = null, vsEngine = null, message = null, learn = l,
+            )
+        }
+        refresh()
+    }
+
+    /** Plays the book replies for the side the user is not learning, until it is the user's turn or the line ends. */
+    private fun autoReply(l0: LearnState, g0: Game): Pair<LearnState, Game> {
+        var l = l0; var g = g0
+        if (l.mode != LearnMode.STUDY) {
+            while (!l.finished && (l.index % 2 == 0) != l.userWhite) {
+                g = g.play(l.line[l.index]); l = l.copy(index = l.index + 1)
+            }
+        }
+        if (l.finished) l = l.copy(hint = null, feedback = finishText(l))
+        return l to g
+    }
+
+    private fun finishText(l: LearnState) = when (l.mode) {
+        LearnMode.STUDY -> "That is the whole line. Now try it from memory."
+        else -> if (l.mistakes == 0 && l.hints == 0) "Perfect — the whole line with no mistakes."
+                else "Line complete — ${l.mistakes} wrong ${if (l.mistakes == 1) "try" else "tries"}, ${l.hints} ${if (l.hints == 1) "hint" else "hints"}."
+    }
+
+    private fun learnMove(m: Move) {
+        val s = _state.value
+        val l = s.learn ?: return
+        if (!l.userTurn) return
+        val expected = l.line[l.index]
+        if (m.from == expected.from && m.to == expected.to && m.promo == expected.promo) {
+            val san = s.game.position.san(m)
+            val (nl, ng) = autoReply(l.copy(index = l.index + 1, wrongTries = 0, hint = null, feedback = "$san — correct."), s.game.play(m))
+            _state.update { it.copy(game = ng, learn = nl, selected = null, targets = emptySet(), promotion = null) }
+        } else {
+            val tries = l.wrongTries + 1
+            val auto = l.mode == LearnMode.PRACTICE && tries >= 2
+            _state.update {
+                it.copy(
+                    learn = l.copy(
+                        mistakes = l.mistakes + 1, wrongTries = tries,
+                        hint = if (auto) expected else l.hint, hints = if (auto && l.hint == null) l.hints + 1 else l.hints,
+                        feedback = "That is not the book move — try again." + if (auto) " The arrow shows the move." else "",
+                    ),
+                    selected = null, targets = emptySet(), promotion = null,
+                )
+            }
+        }
+        refresh()
+    }
+
+    fun learnHint() {
+        val l = _state.value.learn ?: return
+        if (l.mode != LearnMode.PRACTICE || !l.userTurn || l.hint != null) return
+        _state.update { it.copy(learn = l.copy(hint = l.line[l.index], hints = l.hints + 1, feedback = "The arrow shows the book move.")) }
+    }
+
+    /** Study mode: play the next move of the line. */
+    fun learnNext() {
+        val s = _state.value
+        val l = s.learn ?: return
+        if (l.mode != LearnMode.STUDY || l.finished) return
+        val m = l.line[l.index]
+        val san = s.game.position.san(m)
+        val nl = l.copy(index = l.index + 1, feedback = san)
+        _state.update { it.copy(game = it.game.play(m), learn = if (nl.finished) nl.copy(feedback = finishText(nl)) else nl, selected = null, targets = emptySet()) }
+    }
+
+    fun learnBack() {
+        val s = _state.value
+        val l = s.learn ?: return
+        if (l.mode != LearnMode.STUDY || l.index == 0) return
+        _state.update { it.copy(game = it.game.undo(), learn = l.copy(index = l.index - 1, feedback = null), selected = null, targets = emptySet()) }
+    }
+
+    fun learnRestart(mode: LearnMode? = null) {
+        val l = _state.value.learn ?: return
+        startLearning(l.opening, l.userWhite, mode ?: l.mode)
+    }
+
+    /** Leave learning but keep the position on the board (free analysis). */
+    fun exitLearning() {
+        _state.update { it.copy(learn = null, selected = null, targets = emptySet()) }
+        refresh()
+    }
+
+    /** After finishing the line: continue the game against Stockfish from here. */
+    fun learnPlayOn() {
+        val s = _state.value
+        val l = s.learn ?: return
+        _state.update { it.copy(learn = null, vsEngine = VsEngine(l.userWhite, s.settings.opponentElo), selected = null, targets = emptySet()) }
         refresh()
     }
 
@@ -292,7 +429,7 @@ class AppController(
         _state.update {
             it.copy(
                 editor = EditorState(p.board.toList(), p.whiteToMove, p.castling, epFileOf(p.ep), flipped = it.flipped).validated(),
-                selected = null, targets = emptySet(), promotion = null,
+                selected = null, targets = emptySet(), promotion = null, learn = null,
             )
         }
         engine?.stop()
@@ -307,7 +444,7 @@ class AppController(
                     board, whiteToMove, PositionValidator.possibleCastling(probe), -1,
                     flipped = flipped, fromPhoto = true, suspect = suspect,
                 ).validated(),
-                scan = null, selected = null, targets = emptySet(), promotion = null,
+                scan = null, selected = null, targets = emptySet(), promotion = null, learn = null,
             )
         }
         engine?.stop()
@@ -351,7 +488,7 @@ class AppController(
         if (errors.isNotEmpty()) { _state.update { it.copy(editor = e.copy(errors = errors)) }; return false }
         val pos = e.toPosition()
         if (e.fromPhoto) onPhotoBoardConfirmed?.invoke(pos)
-        _state.update { it.copy(game = Game.from(pos), editor = null, vsEngine = null, flipped = e.flipped, selected = null, targets = emptySet()) }
+        _state.update { it.copy(game = Game.from(pos), editor = null, vsEngine = null, learn = null, flipped = e.flipped, selected = null, targets = emptySet()) }
         refresh()
         return true
     }

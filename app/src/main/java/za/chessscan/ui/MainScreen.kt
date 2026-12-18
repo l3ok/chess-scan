@@ -40,6 +40,8 @@ fun describe(eval: Eval): String = when {
 fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}) {
     var showNewGame by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showLearn by remember { mutableStateOf(false) }
+    val learn = state.learn
     val pos = state.position
     val analysis = state.analysis
     val best = analysis?.lines?.firstOrNull()?.eval
@@ -66,16 +68,19 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Chess Scan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showLearn = true }) { Text("Learn opening") }
                 TextButton(onClick = { showSettings = true }) { Text("Settings") }
             }
 
             Banner(state)
 
-            ScoreHeader(best, analysis?.depth ?: 0, state)
-            EvalBar(best)
+            if (learn == null) {
+                ScoreHeader(best, analysis?.depth ?: 0, state)
+                EvalBar(best)
+            }
 
-            val arrows = remember(analysis) {
-                analysis?.lines.orEmpty().mapNotNull { l ->
+            val arrows = remember(analysis, learn?.hint) {
+                learn?.hint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: analysis?.lines.orEmpty().mapNotNull { l ->
                     val m = Move.fromUci(l.moves.first()) ?: return@mapNotNull null
                     BoardArrow(m.from, m.to, LineColors[(l.rank - 1).coerceIn(0, 4)], l.rank.toString())
                 }
@@ -92,7 +97,8 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 onTap = c::onSquareTap,
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (learn != null) LearnPanel(learn, state, c) { showLearn = true }
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Next to move:", style = MaterialTheme.typography.labelLarge)
                 FilterChip(selected = pos.whiteToMove, onClick = { c.setSideToMove(true) }, label = { Text("White") })
                 FilterChip(selected = !pos.whiteToMove, onClick = { c.setSideToMove(false) }, label = { Text("Black") })
@@ -101,7 +107,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("Undo") }
             }
 
-            BestMoves(state, c)
+            if (learn == null) BestMoves(state, c)
 
             if (state.game.moves.isNotEmpty()) {
                 Text(state.game.moveText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
@@ -124,6 +130,10 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         showNewGame = false
         c.updateSettings(state.settings.copy(opponentElo = elo))
         c.newGame(white, opening, vs, elo)
+    }
+    if (showLearn) LearnDialog(onDismiss = { showLearn = false }) { opening, white, mode ->
+        showLearn = false
+        c.startLearning(opening, white, mode)
     }
     if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans)
 }
@@ -228,4 +238,55 @@ private fun BestMoves(state: UiState, c: AppController) {
         }
     }
     Text("Tap a suggestion to play it. Scores are from White's side.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+}
+
+@Composable
+private fun LearnPanel(l: LearnState, state: UiState, c: AppController, onPickAnother: () -> Unit) {
+    val container = MaterialTheme.colorScheme.secondaryContainer
+    Surface(color = container, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${l.opening.name}${if (l.opening.eco.isNotEmpty()) " (${l.opening.eco})" else ""}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "You play ${if (l.userWhite) "White" else "Black"} · " + when (l.mode) {
+                    LearnMode.STUDY -> "Study"; LearnMode.PRACTICE -> "Practice"; LearnMode.TEST -> "Test"
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (l.mode != LearnMode.STUDY) {
+                LinearProgressIndicator(progress = { l.userMovesDone.toFloat() / l.userMovesTotal }, modifier = Modifier.fillMaxWidth())
+                Text("Your moves: ${l.userMovesDone} of ${l.userMovesTotal}   ·   wrong tries: ${l.mistakes}", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LinearProgressIndicator(progress = { l.index.toFloat() / l.line.size }, modifier = Modifier.fillMaxWidth())
+                Text("Move ${l.index} of ${l.line.size}", style = MaterialTheme.typography.bodySmall)
+            }
+            val status = l.feedback ?: when {
+                l.userTurn -> "Your move — play the book move."
+                l.mode == LearnMode.STUDY -> "Press Next to see the line."
+                else -> ""
+            }
+            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (l.finished) {
+                    if (l.mode == LearnMode.STUDY) Button(onClick = { c.learnRestart(LearnMode.PRACTICE) }) { Text("Practise it") }
+                    else Button(onClick = { c.learnRestart() }) { Text("Again") }
+                    FilledTonalButton(onClick = c::learnPlayOn) { Text("Play on") }
+                    if (l.mode == LearnMode.STUDY) FilledTonalButton(onClick = c::learnBack) { Text("Back") }
+                } else when (l.mode) {
+                    LearnMode.STUDY -> {
+                        FilledTonalButton(onClick = c::learnBack, enabled = l.index > 0) { Text("Back") }
+                        Button(onClick = c::learnNext) { Text("Next") }
+                    }
+                    LearnMode.PRACTICE -> {
+                        FilledTonalButton(onClick = c::learnHint, enabled = l.userTurn && l.hint == null) { Text("Hint") }
+                        FilledTonalButton(onClick = { c.learnRestart() }) { Text("Restart") }
+                    }
+                    LearnMode.TEST -> FilledTonalButton(onClick = { c.learnRestart() }) { Text("Restart") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onPickAnother) { Text("Other opening") }
+                TextButton(onClick = c::exitLearning) { Text("Exit to analysis") }
+            }
+        }
+    }
 }

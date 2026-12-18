@@ -63,6 +63,18 @@ class ScreenshotTest {
         shot("main-top5") { ChessTheme { MainScreen(state, controller, onScan = {}) } }
     }
 
+    @Test fun learnScreen() {
+        val o = Openings.all.first { it.name == "Sicilian: Najdorf" }
+        val line = o.toGame().moves.map { it.move }
+        val l = LearnState(o, line, false, LearnMode.PRACTICE, index = 4, mistakes = 2, hints = 1, hint = line[5], feedback = "That is not the book move — try again. The arrow shows the move.")
+        var g = Game.new(); for (m in line.take(4)) g = g.play(m)
+        shot("learn") { ChessTheme { MainScreen(UiState(game = g, flipped = true, learn = l, engineStatus = EngineStatus.READY), controller, onScan = {}) } }
+    }
+
+    @Test fun learnDialog() {
+        shot("learn-dialog") { ChessTheme { LearnDialog(onDismiss = {}) { _, _, _ -> } } }
+    }
+
     @Test fun mainScreenFlippedMate() {
         val g = Game.from(Position.fromFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"))
         val a = analysisFor(g, listOf(Triple("a1a8", 0, 1)))

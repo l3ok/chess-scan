@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import za.chessscan.LearnMode
 import za.chessscan.Settings
 import za.chessscan.chess.*
 
@@ -123,5 +124,55 @@ fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Setting
                 if (savedScans > 0) TextButton(onClick = onShareScans) { Text("Share $savedScans saved scan${if (savedScans == 1) "" else "s"} (zip)") }
             }
         },
+    )
+}
+
+@Composable
+fun LearnDialog(onDismiss: () -> Unit, onStart: (Opening, userWhite: Boolean, LearnMode) -> Unit) {
+    var white by remember { mutableStateOf(true) }
+    var mode by remember { mutableStateOf(LearnMode.STUDY) }
+    var picked by remember { mutableStateOf<Opening?>(null) }
+    var showAll by remember { mutableStateOf(false) }
+    val list = if (showAll) Openings.all else Openings.forSide(white)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Learn an opening") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("I play as", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = white, onClick = { white = true; picked = null }, label = { Text("White") })
+                    FilterChip(selected = !white, onClick = { white = false; picked = null }, label = { Text("Black") })
+                }
+                Text("How", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = mode == LearnMode.STUDY, onClick = { mode = LearnMode.STUDY }, label = { Text("Study") })
+                    FilterChip(selected = mode == LearnMode.PRACTICE, onClick = { mode = LearnMode.PRACTICE }, label = { Text("Practice") })
+                    FilterChip(selected = mode == LearnMode.TEST, onClick = { mode = LearnMode.TEST }, label = { Text("Test") })
+                }
+                Text(
+                    when (mode) {
+                        LearnMode.STUDY -> "Step through the line with Next and Back."
+                        LearnMode.PRACTICE -> "Play your side from memory. Hint shows the move; two wrong tries show it automatically."
+                        LearnMode.TEST -> "Play your side from memory with no hints. Wrong tries are counted."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary,
+                )
+                LazyColumn(Modifier.heightIn(max = 230.dp)) {
+                    items(list) { o ->
+                        Row(Modifier.fillMaxWidth().clickable { picked = o }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = picked == o, onClick = { picked = o })
+                            Column {
+                                Text(o.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(o.moves, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = { showAll = !showAll; picked = null }) { Text(if (showAll) "Only my side's openings" else "Show all openings") }
+            }
+        },
+        confirmButton = { TextButton(enabled = picked != null, onClick = { picked?.let { onStart(it, white, mode) } }) { Text("Start") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

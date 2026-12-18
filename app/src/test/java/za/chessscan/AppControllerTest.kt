@@ -201,4 +201,78 @@ class AppControllerTest {
         assertTrue(searches().isNotEmpty() || t.sentLines().any { it.startsWith("go") })
         assertTrue(go(c).thinking)
     }
+
+    // ---- learn an opening ----
+
+    private val italian get() = Openings.all.first { it.name == "Italian Game" }
+    private val najdorf get() = Openings.all.first { it.name == "Sicilian: Najdorf" }
+
+    private fun play(from: String, to: String) { c.onSquareTap(sq(from)); c.onSquareTap(sq(to)) }
+
+    @Test fun learnAsWhiteAcceptsBookMovesAndAutoPlaysReplies() {
+        c.startLearning(italian, true, LearnMode.PRACTICE)
+        assertEquals(0, go(c).learn!!.index); assertTrue(go(c).learn!!.userTurn)
+        play("e2", "e4")                       // book; Black replies e5 automatically
+        assertEquals(2, go(c).game.moves.size); assertEquals("e5", go(c).game.moves[1].san)
+        play("g1", "f3"); play("f1", "c4")     // Nf3 (reply Nc6), Bc4 -> line ends
+        val l = go(c).learn!!
+        assertTrue(l.finished); assertEquals(0, l.mistakes); assertEquals(3, l.userMovesDone); assertEquals(3, l.userMovesTotal)
+        assertTrue(l.feedback!!.startsWith("Perfect"))
+    }
+
+    @Test fun learnWrongMoveIsRejectedCountedAndHintedAfterTwoTries() {
+        c.startLearning(italian, true, LearnMode.PRACTICE)
+        play("d2", "d4")
+        assertTrue(go(c).game.moves.isEmpty()); assertEquals(1, go(c).learn!!.mistakes); assertNull(go(c).learn!!.hint)
+        play("d2", "d3")
+        assertEquals(2, go(c).learn!!.mistakes); assertEquals(Move(sq("e2"), sq("e4")), go(c).learn!!.hint); assertEquals(1, go(c).learn!!.hints)
+        play("e2", "e4")
+        assertEquals(0, go(c).learn!!.wrongTries); assertNull(go(c).learn!!.hint)
+    }
+
+    @Test fun learnAsBlackAutoPlaysWhitesFirstMove() {
+        c.startLearning(najdorf, false, LearnMode.TEST)
+        assertEquals("e4", go(c).game.moves.single().san); assertTrue(go(c).flipped)
+        play("c7", "c5")
+        assertEquals("Nf3", go(c).game.moves.last().san)
+        c.learnHint(); assertNull(go(c).learn!!.hint)   // no hints in test mode
+        play("d7", "d6"); play("a7", "a6")             // d6 correct; then a6 is a wrong try (Najdorf's a6 comes later)
+        assertEquals(1, go(c).learn!!.mistakes)
+    }
+
+    @Test fun studyModeStepsForwardAndBackAndIgnoresBoardTaps() {
+        c.startLearning(italian, true, LearnMode.STUDY)
+        play("e2", "e4"); assertTrue(go(c).game.moves.isEmpty())
+        c.learnNext(); c.learnNext(); assertEquals(2, go(c).game.moves.size)
+        c.learnBack(); assertEquals(1, go(c).game.moves.size)
+        repeat(10) { c.learnNext() }
+        assertTrue(go(c).learn!!.finished); assertEquals(italian.toGame().moves.size, go(c).game.moves.size)
+    }
+
+    @Test fun learningDoesNotStartTheEngineAndCanPlayOnAgainstIt() {
+        val before = searches().size
+        c.startLearning(italian, true, LearnMode.PRACTICE)
+        play("e2", "e4")
+        assertEquals(before, searches().size)
+        c.learnRestart(); assertEquals(0, go(c).game.moves.size)
+        repeat(1) { play("e2", "e4"); play("g1", "f3"); play("f1", "c4") }
+        c.learnPlayOn()
+        assertNull(go(c).learn); assertEquals(true, go(c).vsEngine!!.userWhite)
+        assertEquals(5, go(c).game.moves.size)
+    }
+
+    @Test fun everyOpeningLineCanBeLearnedFromEitherSide() {
+        for (o in Openings.all) for (w in listOf(true, false)) {
+            c.startLearning(o, w, LearnMode.PRACTICE)
+            val l = go(c).learn!!
+            for (i in l.line.indices) {
+                val cur = go(c).learn!!
+                if (cur.finished) break
+                assertTrue("${o.name}: user turn expected at ${cur.index}", cur.userTurn)
+                val m = cur.line[cur.index]; c.playMove(m)
+            }
+            assertTrue("${o.name} white=$w", go(c).learn!!.finished)
+            assertEquals(o.toGame().moves.size, go(c).game.moves.size)
+        }
+    }
 }
