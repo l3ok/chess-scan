@@ -75,7 +75,12 @@ jobs:
           sha256: ${{ steps.apk.outputs.sha }}
           ${{ steps.apk.outputs.cert }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${{ steps.apk.outputs.file }}" --clobber
+            # A release that already has an APK (e.g. one signed locally with the long-term key) is only replaced on a manual run.
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$(gh release view "$TAG" --json assets -q '.assets[].name')" ]; then
+              gh release upload "$TAG" "${{ steps.apk.outputs.file }}" --clobber
+            else
+              echo "Release $TAG already has an APK; leaving it as it is."
+            fi
           else
             gh release create "$TAG" "${{ steps.apk.outputs.file }}" --title "$TAG" --notes "$NOTES" --target "$GITHUB_SHA"
           fi
