@@ -1,9 +1,15 @@
-# Third-party material
+# Licences
 
-- **Stockfish** (GPLv3) — the UCI chess engine bundled as `libstockfish.so` is the official Android build from
-  https://github.com/official-stockfish/Stockfish (release sf_19). Source: that repository. Chess Scan is therefore distributed under GPLv3 too.
-- **Chess piece graphics** — "cburnett" set by Colin M.L. Burnett (GPLv2+), taken from the lichess project
-  (https://github.com/lichess-org/lila/tree/master/public/piece/cburnett).
-- The piece-recognition network is trained on synthetic renders of several open piece sets (fetched by `scripts/fetch-pieces.sh`, not
-  stored in this repo; several are CC BY-NC-SA) and on photos from the Roboflow RF100 "chess-pieces" dataset (CC). Only the trained
-  weights are shipped.
+The source code of Chess Scan (everything written for this project: the Kotlin app, the training scripts, the build scripts) is
+released under the **MIT licence** (see `LICENSE`).
+
+The material below is **not** covered by that licence; it keeps its own terms.
+
+- **Stockfish** (GPLv3) — the UCI chess engine bundled in the APK as `libstockfish.so` is the unmodified official Android build from
+  https://github.com/official-stockfish/Stockfish (release sf_19; source code is in that repository). It is not stored in this repo
+  (`scripts/fetch-stockfish.sh` downloads it) and runs as a separate process that the app talks to over UCI.
+- **Chess piece graphics** (`app/src/main/res/drawable-nodpi/piece_*.png`) — the "cburnett" set by Colin M.L. Burnett (GPLv2+; also
+  available under CC BY-SA 3.0), taken from the lichess project (https://github.com/lichess-org/lila/tree/master/public/piece/cburnett).
+- **Piece-recognition network** (`app/src/main/assets/piece_net.bin`) — trained on synthetic renders of several open piece sets
+  (fetched by `scripts/fetch-pieces.sh`, not stored in this repo; some are non-commercial licences) and on photos from the Roboflow
+  RF100 "chess-pieces" dataset (Creative Commons). Only the trained weights and a few tiny test crops are included.
