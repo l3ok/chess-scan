@@ -1,9 +1,9 @@
 # Licences
 
-The source code of Chess Scan (everything written for this project: the Kotlin app, the training scripts, the build scripts) is
-released under the **MIT licence** (see `LICENSE`).
+Chess Scan is released under the **GNU General Public Licence v3** (see `LICENSE`). This covers the source code written for this project:
+the Kotlin app, the training scripts and the build scripts.
 
-The material below is **not** covered by that licence; it keeps its own terms.
+Third-party material it bundles or builds on, and how it is licensed:
 
 - **Stockfish** (GPLv3) — the UCI chess engine bundled in the APK as `libstockfish.so` is the unmodified official Android build from
   https://github.com/official-stockfish/Stockfish (release sf_19; source code is in that repository). It is not stored in this repo

@@ -35,7 +35,7 @@ result always opens in the editor first.
 * Photos you confirm are kept in the app's external files folder (`Android/data/za.chessscan/files/samples`) with the corner positions
   and the corrected FEN, so the network can be retrained on your own board and pieces. Nothing leaves the phone.
 
-Licence: MIT for the project's own code (`LICENSE`). Stockfish (GPLv3) and the piece graphics (GPLv2+) keep their own licences, see `NOTICE.md`.
+Licence: GPLv3 (`LICENSE`), because it bundles Stockfish. Third-party credits and licences are in `NOTICE.md`.
 
 ## Releases
 
