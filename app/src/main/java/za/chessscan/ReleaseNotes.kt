@@ -5,6 +5,10 @@ data class ReleaseNote(val version: Int, val title: String, val items: List<Stri
 /** Newest first. Add an entry here for every release that users should hear about; the version is the Android versionCode. */
 object ReleaseNotes {
     val all: List<ReleaseNote> = listOf(
+        ReleaseNote(3, "Version 3", listOf(
+            "In-app updates: the app checks GitHub for a newer release when it opens and offers to download and install it. Settings has Check now, an on/off switch and an optional token for a private repository.",
+            "This adds two permissions: internet (only to reach GitHub for updates) and installing apps (to hand the update to Android).",
+        )),
         ReleaseNote(2, "Version 2", listOf(
             "Learn an opening: study a line move by move, practise it from memory with hints, or test yourself with none.",
             "Colour themes: choose light, dark or follow the phone, and a board palette (green, blue, wood, purple, grey) in Settings.",

@@ -6,6 +6,8 @@ import org.junit.Test
 import za.chessscan.chess.*
 import za.chessscan.engine.FakeTransport
 import za.chessscan.engine.UciEngine
+import za.chessscan.update.*
+import java.io.File
 
 class AppControllerTest {
     private lateinit var t: FakeTransport
@@ -309,5 +311,84 @@ class AppControllerTest {
         val c2 = AppController({ null }, store)
         c2.showWhatsNew(); assertTrue(go(c2).whatsNew.isNotEmpty())
         c2.dismissWhatsNew(); assertEquals(2, store.load().lastSeenVersion)
+    }
+
+    // ---- in-app updates ----
+
+    private class FakeSource(var latest: UpdateInfo?, var fail: Boolean = false) : UpdateSource {
+        var tokenSeen: String? = null; var downloads = 0
+        override fun fetchLatest(token: String?): UpdateInfo? { tokenSeen = token; if (fail) throw java.io.IOException("offline"); return latest }
+        override fun download(info: UpdateInfo, token: String?, dest: File, progress: (Long, Long) -> Unit, keepGoing: () -> Boolean) {
+            downloads++; dest.parentFile!!.mkdirs(); dest.writeText("apk"); progress(3, 3)
+        }
+    }
+    private fun info(v: Int) = UpdateInfo(v, "v$v", "notes", "chess-scan-v$v.apk", "api", "pub", 3)
+    private fun updater(src: FakeSource, store: SettingsStore = MemorySettings(), now: () -> Long = { 1_000_000_000L }) =
+        AppController({ null }, store, updateSource = src, background = { it() }, clock = now).also {
+            it.updateDir = java.nio.file.Files.createTempDirectory("upd").toFile()
+        }
+
+    @Test fun parsesGitHubLatestReleaseJson() {
+        val json = """{"tag_name":"v7","body":"Notes here\n","assets":[{"name":"x.txt","url":"u0","size":1},{"name":"chess-scan-v7.apk","url":"https://api/asset/1","browser_download_url":"https://dl/7.apk","size":123}]}"""
+        val i = GitHubReleases.parse(json)!!
+        assertEquals(7, i.version); assertEquals("chess-scan-v7.apk", i.apkName); assertEquals("https://api/asset/1", i.apiUrl)
+        assertEquals("https://dl/7.apk", i.publicUrl); assertEquals(123L, i.sizeBytes); assertEquals("Notes here", i.notes)
+        assertNull(GitHubReleases.parse("""{"tag_name":"nightly","assets":[]}"""))
+        assertNull(GitHubReleases.parse("""{"tag_name":"v8","assets":[{"name":"a.zip"}]}"""))
+    }
+
+    @Test fun newerReleaseOpensDialogAndOlderOrSameDoesNot() {
+        val c2 = updater(FakeSource(info(4)), MemorySettings(Settings(updateToken = "tok")))
+        c2.checkForUpdate(3)
+        assertTrue(go(c2).update.dialog); assertEquals(4, go(c2).update.available!!.version)
+        val same = updater(FakeSource(info(3))); same.checkForUpdate(3)
+        assertFalse(go(same).update.dialog); assertNull(go(same).message)
+        same.checkForUpdate(3, manual = true); assertEquals("You have the latest version", go(same).message)
+    }
+
+    @Test fun tokenIsPassedAndAutoCheckIsThrottledAndRespectsTheSwitch() {
+        val src = FakeSource(info(9)); var now = 1_000_000_000L
+        val c2 = updater(src, MemorySettings(Settings(updateToken = "secret")), { now })
+        c2.checkForUpdate(3); assertEquals("secret", src.tokenSeen)
+        c2.dismissUpdate(); src.tokenSeen = null
+        c2.checkForUpdate(3); assertNull(src.tokenSeen)            // within 12 h: no new request
+        now += 13 * 3600_000L; c2.checkForUpdate(3); assertEquals("secret", src.tokenSeen)
+        val off = updater(FakeSource(info(9)), MemorySettings(Settings(autoUpdateCheck = false))); off.checkForUpdate(3)
+        assertFalse(go(off).update.dialog)
+        off.checkForUpdate(3, manual = true); assertTrue(go(off).update.dialog)   // manual still works
+    }
+
+    @Test fun skippedVersionIsHiddenFromAutoCheckButNotManualCheck() {
+        val c2 = updater(FakeSource(info(5)))
+        c2.checkForUpdate(3); c2.dismissUpdate(skip = true)
+        assertEquals(5, go(c2).settings.skippedVersion)
+        c2.checkForUpdate(3, manual = true); assertTrue(go(c2).update.dialog)
+        c2.dismissUpdate()
+        val c3 = updater(FakeSource(info(5)), MemorySettings(Settings(skippedVersion = 5))); c3.checkForUpdate(3)
+        assertFalse(go(c3).update.dialog)
+        val c4 = updater(FakeSource(info(6)), MemorySettings(Settings(skippedVersion = 5))); c4.checkForUpdate(3)
+        assertTrue(go(c4).update.dialog)   // a newer version than the skipped one is offered
+    }
+
+    @Test fun networkErrorsAreSilentUnlessManual() {
+        val c2 = updater(FakeSource(null, fail = true))
+        c2.checkForUpdate(3); assertNull(go(c2).message); assertFalse(go(c2).update.checking)
+        c2.checkForUpdate(3, manual = true); assertTrue(go(c2).message!!.contains("offline"))
+    }
+
+    @Test fun downloadThenInstallCallbackAndVerificationFailure() {
+        val src = FakeSource(info(4)); val c2 = updater(src)
+        var installed: File? = null; c2.onInstallReady = { installed = it }
+        c2.checkForUpdate(3); c2.startUpdateDownload()
+        assertEquals("chess-scan-v4.apk", installed!!.name); assertEquals(installed, go(c2).update.ready); assertNull(go(c2).update.progress)
+        c2.verifyApk = { _, _ -> "The downloaded file has the wrong version" }
+        installed = null; c2.startUpdateDownload()
+        assertNull(installed); assertNull(go(c2).update.ready); assertEquals("The downloaded file has the wrong version", go(c2).message)
+    }
+
+    @Test fun themeAndUpdateBookkeepingDoNotRestartTheEngine() {
+        val before = searches().size
+        c.updateSettings(go(c).settings.copy(autoUpdateCheck = false, updateToken = "x", skippedVersion = 9))
+        assertEquals(before, searches().size)
     }
 }

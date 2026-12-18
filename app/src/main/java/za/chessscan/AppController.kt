@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import za.chessscan.chess.*
 import za.chessscan.engine.*
+import za.chessscan.update.*
+import java.io.File
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class Palette(val label: String) { GREEN("Green"), BLUE("Blue"), WOOD("Wood"), PURPLE("Purple"), MONO("Grey") }
@@ -15,6 +17,13 @@ data class Settings(
     val palette: Palette = Palette.GREEN,
     /** Version code whose release notes the user has already seen (0 = never). */
     val lastSeenVersion: Int = 0,
+    /** Look for a newer release on GitHub when the app opens (at most every 12 hours). */
+    val autoUpdateCheck: Boolean = true,
+    /** Optional GitHub token, only needed while the repository is private. */
+    val updateToken: String = "",
+    val lastUpdateCheckMs: Long = 0,
+    /** A version the user chose to skip. */
+    val skippedVersion: Int = 0,
     /** Seconds the engine analyses each position; 0 = keep thinking until the position changes. */
     val thinkSeconds: Int = 10,
     val opponentElo: Int = 1800,
@@ -33,6 +42,15 @@ class MemorySettings(private var s: Settings = Settings()) : SettingsStore {
     override fun load() = s
     override fun save(s: Settings) { this.s = s }
 }
+
+/** [available] is set when a newer release exists; [progress] is 0..1 while downloading; [ready] is the downloaded APK. */
+data class UpdateUi(
+    val checking: Boolean = false,
+    val available: UpdateInfo? = null,
+    val dialog: Boolean = false,
+    val progress: Float? = null,
+    val ready: File? = null,
+)
 
 data class VsEngine(val userWhite: Boolean, val elo: Int)
 
@@ -99,6 +117,7 @@ data class UiState(
     val learn: LearnState? = null,
     /** Release notes to show (newest first) because the app was updated; empty when there is nothing new. */
     val whatsNew: List<ReleaseNote> = emptyList(),
+    val update: UpdateUi = UpdateUi(),
 ) {
     val position: Position get() = game.position
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
@@ -111,6 +130,9 @@ class AppController(
     private val engineFactory: () -> UciEngine?,
     private val settingsStore: SettingsStore = MemorySettings(),
     private val post: (() -> Unit) -> Unit = { it() },
+    private val updateSource: UpdateSource? = null,
+    private val background: (() -> Unit) -> Unit = { Thread(it, "updater").apply { isDaemon = true }.start() },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _state = MutableStateFlow(UiState(settings = settingsStore.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -439,18 +461,101 @@ class AppController(
         if (pendingVersion > 0) { markSeen(pendingVersion); pendingVersion = 0 }
     }
 
-    private fun markSeen(v: Int) {
-        val s = settingsStore.load().copy(lastSeenVersion = v)
+    private fun markSeen(v: Int) = patchSettings { it.copy(lastSeenVersion = v) }
+
+    /** Changes settings from inside the controller, keeping the saved copy and the UI copy in step. */
+    private fun patchSettings(f: (Settings) -> Settings) {
+        val s = f(_state.value.settings)
         settingsStore.save(s)
-        _state.update { it.copy(settings = it.settings.copy(lastSeenVersion = v)) }
+        _state.update { it.copy(settings = s) }
+    }
+
+    // ---- app updates -------------------------------------------------------------------------------------------
+
+    /** Called by the activity once the downloaded APK should be handed to the installer. */
+    var onInstallReady: ((File) -> Unit)? = null
+    /** Returns an error text when the downloaded file is not the expected update. */
+    var verifyApk: ((File, UpdateInfo) -> String?)? = null
+    var updateDir: File? = null
+    private var downloadGen = 0
+
+    /** [manual]: the user asked, so say "up to date" / errors and show a skipped version again. */
+    fun checkForUpdate(currentVersion: Int, manual: Boolean = false) {
+        val src = updateSource ?: run { if (manual) showMessage("Updates are not available in this build"); return }
+        val st = _state.value
+        if (st.update.checking || st.update.progress != null) return
+        if (!manual && (!st.settings.autoUpdateCheck || clock() - st.settings.lastUpdateCheckMs < 12 * 3600_000L)) return
+        _state.update { it.copy(update = it.update.copy(checking = true)) }
+        val token = st.settings.updateToken
+        background {
+            val result = runCatching { src.fetchLatest(token) }
+            post {
+                _state.update { it.copy(update = it.update.copy(checking = false)) }
+                result.onFailure { e -> if (manual) showMessage("Could not check for updates: ${e.message ?: e.javaClass.simpleName}") }
+                result.onSuccess { info ->
+                    patchSettings { it.copy(lastUpdateCheckMs = clock()) }
+                    val skipped = _state.value.settings.skippedVersion
+                    when {
+                        info == null || info.version <= currentVersion -> if (manual) showMessage("You have the latest version")
+                        !manual && info.version == skipped -> {}
+                        else -> _state.update { it.copy(update = UpdateUi(available = info, dialog = true)) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload() {
+        val src = updateSource ?: return
+        val info = _state.value.update.available ?: return
+        val dir = updateDir ?: return
+        val gen = ++downloadGen
+        val dest = File(dir, "chess-scan-v${info.version}.apk")
+        _state.update { it.copy(update = it.update.copy(progress = 0f, ready = null, dialog = true)) }
+        val token = _state.value.settings.updateToken
+        background {
+            val r = runCatching {
+                src.download(info, token, dest, { done, total ->
+                    post { if (gen == downloadGen) _state.update { s -> s.copy(update = s.update.copy(progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f)) } }
+                }, { gen == downloadGen })
+            }
+            post {
+                if (gen != downloadGen) return@post
+                val err = r.exceptionOrNull()?.let { "Download failed: ${it.message ?: it.javaClass.simpleName}" }
+                    ?: if (!dest.exists()) "Download failed" else verifyApk?.invoke(dest, info)
+                if (err != null) {
+                    dest.delete()
+                    _state.update { it.copy(update = it.update.copy(progress = null, ready = null)) }
+                    showMessage(err)
+                } else {
+                    _state.update { it.copy(update = it.update.copy(progress = null, ready = dest)) }
+                    onInstallReady?.invoke(dest)
+                }
+            }
+        }
+    }
+
+    fun installUpdate() { _state.value.update.ready?.let { onInstallReady?.invoke(it) } }
+
+    fun cancelUpdateDownload() {
+        downloadGen++
+        _state.update { it.copy(update = it.update.copy(progress = null)) }
+    }
+
+    /** Closes the update dialog; [skip] stops the automatic check from offering this version again. */
+    fun dismissUpdate(skip: Boolean = false) {
+        val v = _state.value.update.available?.version
+        if (skip && v != null) patchSettings { it.copy(skippedVersion = v) }
+        if (_state.value.update.progress != null) downloadGen++
+        _state.update { it.copy(update = UpdateUi()) }
     }
 
     // ---- settings ---------------------------------------------------------------------------------------------
 
     fun updateSettings(s: Settings) {
         settingsStore.save(s)
-        val cosmetic = { x: Settings -> x.copy(themeMode = ThemeMode.SYSTEM, palette = Palette.GREEN, lastSeenVersion = 0) }
-        val changed = cosmetic(_state.value.settings) != cosmetic(s)   // theme changes must not restart the engine
+        val engineKey = { x: Settings -> listOf(x.thinkSeconds, x.opponentElo, x.showHints, x.lines) }
+        val changed = engineKey(_state.value.settings) != engineKey(s)   // only engine-related settings restart the analysis
         _state.update { it.copy(settings = s) }
         if (changed) refresh()
     }

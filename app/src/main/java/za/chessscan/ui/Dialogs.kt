@@ -16,7 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import za.chessscan.LearnMode
+import za.chessscan.AppController
 import za.chessscan.Palette
+import za.chessscan.UpdateUi
 import za.chessscan.ReleaseNote
 import za.chessscan.Settings
 import za.chessscan.ThemeMode
@@ -98,7 +100,7 @@ fun NewGameDialog(defaultElo: Int, onDismiss: () -> Unit, onStart: (userWhite: B
 }
 
 @Composable
-fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Settings) -> Unit, savedScans: Int = 0, onShareScans: () -> Unit = {}, onWhatsNew: () -> Unit = {}) {
+fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Settings) -> Unit, savedScans: Int = 0, onShareScans: () -> Unit = {}, onWhatsNew: () -> Unit = {}, onCheckUpdate: () -> Unit = {}, checking: Boolean = false, version: Int = 0) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
@@ -137,6 +139,20 @@ fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Setting
                     }
                     Switch(checked = settings.saveSamples, onCheckedChange = { onChange(settings.copy(saveSamples = it)) })
                 }
+                Text("Updates", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Check for updates when the app opens", Modifier.weight(1f))
+                    Switch(checked = settings.autoUpdateCheck, onCheckedChange = { onChange(settings.copy(autoUpdateCheck = it)) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onCheckUpdate, enabled = !checking) { Text(if (checking) "Checking…" else "Check now") }
+                    if (version > 0) Text("Installed: version $version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                }
+                OutlinedTextField(
+                    value = settings.updateToken, onValueChange = { onChange(settings.copy(updateToken = it.trim())) },
+                    label = { Text("GitHub token (private repository only)") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                )
                 TextButton(onClick = onWhatsNew) { Text("What's new") }
                 if (savedScans > 0) TextButton(onClick = onShareScans) { Text("Share $savedScans saved scan${if (savedScans == 1) "" else "s"} (zip)") }
             }
@@ -208,5 +224,41 @@ fun WhatsNewDialog(notes: List<ReleaseNote>, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Got it") } },
+    )
+}
+
+@Composable
+fun UpdateDialog(u: UpdateUi, c: AppController) {
+    val info = u.available ?: return
+    val mb = if (info.sizeBytes > 0) " (${info.sizeBytes / 1_000_000} MB)" else ""
+    AlertDialog(
+        onDismissRequest = { if (u.progress == null) c.dismissUpdate() },
+        title = { Text("Version ${info.version} is available") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (info.notes.isNotBlank()) Text(info.notes, style = MaterialTheme.typography.bodyMedium)
+                when {
+                    u.progress != null -> {
+                        LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth())
+                        Text("Downloading… ${(u.progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    }
+                    u.ready != null -> Text("Downloaded. Tap Install; Android asks you to confirm and the app restarts.", style = MaterialTheme.typography.bodySmall)
+                    else -> Text("Download$mb and install over the current version. Your settings are kept.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                u.progress != null -> TextButton(onClick = c::cancelUpdateDownload) { Text("Cancel download") }
+                u.ready != null -> TextButton(onClick = c::installUpdate) { Text("Install") }
+                else -> TextButton(onClick = c::startUpdateDownload) { Text("Download") }
+            }
+        },
+        dismissButton = {
+            if (u.progress == null) Row {
+                TextButton(onClick = { c.dismissUpdate(skip = true) }) { Text("Skip this version") }
+                TextButton(onClick = { c.dismissUpdate() }) { Text("Later") }
+            }
+        },
     )
 }

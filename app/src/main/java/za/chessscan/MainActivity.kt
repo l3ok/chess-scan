@@ -15,7 +15,9 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.AndroidViewModel
 import za.chessscan.engine.ProcessTransport
 import za.chessscan.engine.UciEngine
+import za.chessscan.update.GitHubUpdateSource
 import za.chessscan.ui.ChessTheme
+import za.chessscan.ui.UpdateDialog
 import za.chessscan.ui.WhatsNewDialog
 import za.chessscan.ui.EditorScreen
 import za.chessscan.ui.MainScreen
@@ -34,11 +36,14 @@ class PrefsSettings(ctx: Context) : SettingsStore {
             themeMode = runCatching { ThemeMode.valueOf(p.getString("themeMode", null) ?: "") }.getOrDefault(d.themeMode),
             palette = runCatching { Palette.valueOf(p.getString("palette", null) ?: "") }.getOrDefault(d.palette),
             lastSeenVersion = p.getInt("lastSeen", d.lastSeenVersion),
+            autoUpdateCheck = p.getBoolean("autoUpdate", d.autoUpdateCheck), updateToken = p.getString("updateToken", "") ?: "",
+            lastUpdateCheckMs = p.getLong("lastUpdateCheck", 0), skippedVersion = p.getInt("skippedVersion", 0),
         )
     }
     override fun save(s: Settings) {
         p.edit().putInt("think", s.thinkSeconds).putInt("elo", s.opponentElo).putBoolean("hints", s.showHints).putInt("lines", s.lines).putBoolean("samples", s.saveSamples)
-            .putString("themeMode", s.themeMode.name).putString("palette", s.palette.name).putInt("lastSeen", s.lastSeenVersion).apply()
+            .putString("themeMode", s.themeMode.name).putString("palette", s.palette.name).putInt("lastSeen", s.lastSeenVersion)
+            .putBoolean("autoUpdate", s.autoUpdateCheck).putString("updateToken", s.updateToken).putLong("lastUpdateCheck", s.lastUpdateCheckMs).putInt("skippedVersion", s.skippedVersion).apply()
     }
 }
 
@@ -54,16 +59,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         },
         settingsStore = PrefsSettings(app),
+        updateSource = GitHubUpdateSource("l3ok/chess-scan"),
         post = { r -> if (Looper.myLooper() == Looper.getMainLooper()) r() else handler.post(r) },
     ).also { it.start() }
 
     val scan = ScanCoordinator(app)
 
-    init {
-        val code = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it).toInt() } }.getOrDefault(0)
-        if (code > 0) controller.checkWhatsNew(code)
-    }
+    val versionCode: Int = runCatching {
+        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0)).toInt()
+    }.getOrDefault(0)
 
+    init {
+        val dir = File(app.cacheDir, "updates")
+        controller.updateDir = dir
+        // Downloads of versions that are installed already are just clutter.
+        dir.listFiles()?.forEach { f ->
+            val n = Regex("""chess-scan-v(\d+)\.apk""").matchEntire(f.name)?.groupValues?.get(1)?.toIntOrNull()
+            if (n == null || n <= versionCode) f.delete()
+        }
+        controller.verifyApk = { file, info ->
+            @Suppress("DEPRECATION")
+            val pi = app.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            when {
+                pi == null -> "The downloaded file is not a valid app"
+                pi.packageName != app.packageName -> "The downloaded file is not Chess Scan"
+                androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pi).toInt() != info.version -> "The downloaded file has the wrong version"
+                else -> null
+            }
+        }
+        if (versionCode > 0) { controller.checkWhatsNew(versionCode); controller.checkForUpdate(versionCode) }
+    }
     init {
         controller.onPhotoBoardConfirmed = { pos -> if (controller.state.value.settings.saveSamples) scan.saveSample(pos) }
     }
@@ -84,12 +109,28 @@ class MainActivity : ComponentActivity() {
         startActivity(android.content.Intent.createChooser(send, "Share saved scans"))
     }
 
+    private fun installApk(file: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            vm.controller.showMessage("Allow Chess Scan to install apps, come back, and tap Install again")
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName")))
+            return
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", file)
+        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+    }
+
+    override fun onDestroy() { vm.controller.onInstallReady = null; super.onDestroy() }
+
     override fun onStop() { super.onStop(); vm.controller.pause() }
     override fun onStart() { super.onStart(); vm.controller.resume() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        vm.controller.onInstallReady = ::installApk
         setContent {
             val themeState by vm.controller.state.collectAsState()
             ChessTheme(themeState.settings.themeMode, themeState.settings.palette) {
@@ -98,11 +139,13 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = editor != null) { vm.controller.editorCancel() }
                 BackHandler(enabled = editor == null && state.scan != null) { vm.scan.clear(); vm.controller.closeScan() }
                 if (state.whatsNew.isNotEmpty()) WhatsNewDialog(state.whatsNew, vm.controller::dismissWhatsNew)
+                else if (state.update.dialog && state.update.available != null) UpdateDialog(state.update, vm.controller)
                 when {
                     editor != null -> EditorScreen(editor, vm.controller)
                     state.scan != null -> ScanScreen(vm.controller, vm.scan)
                     else -> MainScreen(state, vm.controller, onScan = { vm.scan.clear(); vm.controller.openScan() },
-                        savedScans = { vm.scan.sampleCount() }, onShareScans = ::shareScans)
+                        savedScans = { vm.scan.sampleCount() }, onShareScans = ::shareScans,
+                        onCheckUpdate = { vm.controller.checkForUpdate(vm.versionCode, manual = true) }, version = vm.versionCode)
                 }
             }
         }

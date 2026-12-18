@@ -37,7 +37,7 @@ fun describe(eval: Eval): String = when {
 }
 
 @Composable
-fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}) {
+fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}, onCheckUpdate: () -> Unit = {}, version: Int = 0) {
     var showNewGame by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showLearn by remember { mutableStateOf(false) }
@@ -135,7 +135,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         showLearn = false
         c.startLearning(opening, white, mode)
     }
-    if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans, onWhatsNew = { showSettings = false; c.showWhatsNew() })
+    if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans, onWhatsNew = { showSettings = false; c.showWhatsNew() }, onCheckUpdate = onCheckUpdate, checking = state.update.checking, version = version)
 }
 
 @Composable
