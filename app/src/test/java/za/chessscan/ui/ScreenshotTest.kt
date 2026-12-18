@@ -71,6 +71,12 @@ class ScreenshotTest {
         shot("learn") { ChessTheme { MainScreen(UiState(game = g, flipped = true, learn = l, engineStatus = EngineStatus.READY), controller, onScan = {}) } }
     }
 
+    @Test fun darkWood() {
+        val g = Openings.all.first { it.name == "Italian Game" }.toGame()
+        val a = analysisFor(g, listOf(Triple("g8f6", -25, null), Triple("f8c5", -18, null), Triple("d7d6", -40, null)))
+        shot("dark-wood") { ChessTheme(ThemeMode.DARK, Palette.WOOD) { MainScreen(UiState(game = g, analysis = a, engineStatus = EngineStatus.READY), controller, onScan = {}) } }
+    }
+
     @Test fun learnDialog() {
         shot("learn-dialog") { ChessTheme { LearnDialog(onDismiss = {}) { _, _, _ -> } } }
     }

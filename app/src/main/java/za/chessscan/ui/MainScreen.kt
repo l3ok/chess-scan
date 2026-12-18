@@ -135,7 +135,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         showLearn = false
         c.startLearning(opening, white, mode)
     }
-    if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans)
+    if (showSettings) SettingsDialog(state.settings, onDismiss = { showSettings = false }, onChange = c::updateSettings, savedScans = savedScans(), onShareScans = onShareScans, onWhatsNew = { showSettings = false; c.showWhatsNew() })
 }
 
 @Composable

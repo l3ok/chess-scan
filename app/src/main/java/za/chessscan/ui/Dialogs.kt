@@ -2,7 +2,10 @@ package za.chessscan.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,7 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import za.chessscan.LearnMode
+import za.chessscan.Palette
+import za.chessscan.ReleaseNote
 import za.chessscan.Settings
+import za.chessscan.ThemeMode
 import za.chessscan.chess.*
 
 @Composable
@@ -92,13 +98,23 @@ fun NewGameDialog(defaultElo: Int, onDismiss: () -> Unit, onStart: (userWhite: B
 }
 
 @Composable
-fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Settings) -> Unit, savedScans: Int = 0, onShareScans: () -> Unit = {}) {
+fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Settings) -> Unit, savedScans: Int = 0, onShareScans: () -> Unit = {}, onWhatsNew: () -> Unit = {}) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Appearance", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, m) in listOf("Follow phone" to ThemeMode.SYSTEM, "Light" to ThemeMode.LIGHT, "Dark" to ThemeMode.DARK)) {
+                        FilterChip(selected = settings.themeMode == m, onClick = { onChange(settings.copy(themeMode = m)) }, label = { Text(label) })
+                    }
+                }
+                Text("Colours", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (p in Palette.entries) FilterChip(selected = settings.palette == p, onClick = { onChange(settings.copy(palette = p)) }, label = { Text(p.label) })
+                }
                 Text("Think time per position", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((label, secs) in listOf("3 s" to 3, "10 s" to 10, "30 s" to 30, "Until I move" to 0)) {
@@ -121,6 +137,7 @@ fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Setting
                     }
                     Switch(checked = settings.saveSamples, onCheckedChange = { onChange(settings.copy(saveSamples = it)) })
                 }
+                TextButton(onClick = onWhatsNew) { Text("What's new") }
                 if (savedScans > 0) TextButton(onClick = onShareScans) { Text("Share $savedScans saved scan${if (savedScans == 1) "" else "s"} (zip)") }
             }
         },
@@ -174,5 +191,22 @@ fun LearnDialog(onDismiss: () -> Unit, onStart: (Opening, userWhite: Boolean, Le
         },
         confirmButton = { TextButton(enabled = picked != null, onClick = { picked?.let { onStart(it, white, mode) } }) { Text("Start") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun WhatsNewDialog(notes: List<ReleaseNote>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("What's new") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (n in notes) {
+                    Text(n.title, style = MaterialTheme.typography.titleSmall)
+                    for (i in n.items) Text("•  $i", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Got it") } },
     )
 }

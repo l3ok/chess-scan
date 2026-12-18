@@ -16,6 +16,7 @@ import androidx.lifecycle.AndroidViewModel
 import za.chessscan.engine.ProcessTransport
 import za.chessscan.engine.UciEngine
 import za.chessscan.ui.ChessTheme
+import za.chessscan.ui.WhatsNewDialog
 import za.chessscan.ui.EditorScreen
 import za.chessscan.ui.MainScreen
 import za.chessscan.ui.ScanScreen
@@ -30,10 +31,14 @@ class PrefsSettings(ctx: Context) : SettingsStore {
             thinkSeconds = p.getInt("think", d.thinkSeconds), opponentElo = p.getInt("elo", d.opponentElo),
             showHints = p.getBoolean("hints", d.showHints), lines = p.getInt("lines", d.lines),
             saveSamples = p.getBoolean("samples", d.saveSamples),
+            themeMode = runCatching { ThemeMode.valueOf(p.getString("themeMode", null) ?: "") }.getOrDefault(d.themeMode),
+            palette = runCatching { Palette.valueOf(p.getString("palette", null) ?: "") }.getOrDefault(d.palette),
+            lastSeenVersion = p.getInt("lastSeen", d.lastSeenVersion),
         )
     }
     override fun save(s: Settings) {
-        p.edit().putInt("think", s.thinkSeconds).putInt("elo", s.opponentElo).putBoolean("hints", s.showHints).putInt("lines", s.lines).putBoolean("samples", s.saveSamples).apply()
+        p.edit().putInt("think", s.thinkSeconds).putInt("elo", s.opponentElo).putBoolean("hints", s.showHints).putInt("lines", s.lines).putBoolean("samples", s.saveSamples)
+            .putString("themeMode", s.themeMode.name).putString("palette", s.palette.name).putInt("lastSeen", s.lastSeenVersion).apply()
     }
 }
 
@@ -53,6 +58,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ).also { it.start() }
 
     val scan = ScanCoordinator(app)
+
+    init {
+        val code = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it).toInt() } }.getOrDefault(0)
+        if (code > 0) controller.checkWhatsNew(code)
+    }
 
     init {
         controller.onPhotoBoardConfirmed = { pos -> if (controller.state.value.settings.saveSamples) scan.saveSample(pos) }
@@ -81,11 +91,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ChessTheme {
-                val state by vm.controller.state.collectAsState()
+            val themeState by vm.controller.state.collectAsState()
+            ChessTheme(themeState.settings.themeMode, themeState.settings.palette) {
+                val state = themeState
                 val editor = state.editor
                 BackHandler(enabled = editor != null) { vm.controller.editorCancel() }
                 BackHandler(enabled = editor == null && state.scan != null) { vm.scan.clear(); vm.controller.closeScan() }
+                if (state.whatsNew.isNotEmpty()) WhatsNewDialog(state.whatsNew, vm.controller::dismissWhatsNew)
                 when {
                     editor != null -> EditorScreen(editor, vm.controller)
                     state.scan != null -> ScanScreen(vm.controller, vm.scan)

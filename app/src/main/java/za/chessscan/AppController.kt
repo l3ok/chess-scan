@@ -7,7 +7,14 @@ import kotlinx.coroutines.flow.update
 import za.chessscan.chess.*
 import za.chessscan.engine.*
 
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class Palette(val label: String) { GREEN("Green"), BLUE("Blue"), WOOD("Wood"), PURPLE("Purple"), MONO("Grey") }
+
 data class Settings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: Palette = Palette.GREEN,
+    /** Version code whose release notes the user has already seen (0 = never). */
+    val lastSeenVersion: Int = 0,
     /** Seconds the engine analyses each position; 0 = keep thinking until the position changes. */
     val thinkSeconds: Int = 10,
     val opponentElo: Int = 1800,
@@ -90,6 +97,8 @@ data class UiState(
     val message: String? = null,
     val scan: ScanUi? = null,
     val learn: LearnState? = null,
+    /** Release notes to show (newest first) because the app was updated; empty when there is nothing new. */
+    val whatsNew: List<ReleaseNote> = emptyList(),
 ) {
     val position: Position get() = game.position
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
@@ -409,11 +418,39 @@ class AppController(
         refresh()
     }
 
+    // ---- what's new --------------------------------------------------------------------------------------------
+
+    /** Call once at start-up with the installed version code. */
+    fun checkWhatsNew(currentVersion: Int) {
+        val seen = settingsStore.load().lastSeenVersion
+        if (seen >= currentVersion) return
+        val notes = ReleaseNotes.since(seen, currentVersion)
+        if (notes.isEmpty()) { markSeen(currentVersion); return }
+        _state.update { it.copy(whatsNew = notes) }
+        pendingVersion = currentVersion
+    }
+
+    private var pendingVersion = 0
+
+    fun showWhatsNew() = _state.update { it.copy(whatsNew = ReleaseNotes.all.take(3)) }
+
+    fun dismissWhatsNew() {
+        _state.update { it.copy(whatsNew = emptyList()) }
+        if (pendingVersion > 0) { markSeen(pendingVersion); pendingVersion = 0 }
+    }
+
+    private fun markSeen(v: Int) {
+        val s = settingsStore.load().copy(lastSeenVersion = v)
+        settingsStore.save(s)
+        _state.update { it.copy(settings = it.settings.copy(lastSeenVersion = v)) }
+    }
+
     // ---- settings ---------------------------------------------------------------------------------------------
 
     fun updateSettings(s: Settings) {
         settingsStore.save(s)
-        val changed = _state.value.settings != s
+        val cosmetic = { x: Settings -> x.copy(themeMode = ThemeMode.SYSTEM, palette = Palette.GREEN, lastSeenVersion = 0) }
+        val changed = cosmetic(_state.value.settings) != cosmetic(s)   // theme changes must not restart the engine
         _state.update { it.copy(settings = s) }
         if (changed) refresh()
     }

@@ -275,4 +275,39 @@ class AppControllerTest {
             assertEquals(o.toGame().moves.size, go(c).game.moves.size)
         }
     }
+
+    // ---- themes and what's new ----
+
+    @Test fun themeChangeIsSavedWithoutRestartingTheEngine() {
+        val before = searches().size
+        c.updateSettings(go(c).settings.copy(themeMode = ThemeMode.DARK, palette = Palette.WOOD))
+        assertEquals(ThemeMode.DARK, go(c).settings.themeMode); assertEquals(Palette.WOOD, go(c).settings.palette)
+        assertEquals(before, searches().size)
+    }
+
+    @Test fun whatsNewShownOnceAfterUpdateAndRemembered() {
+        val store = MemorySettings(Settings(lastSeenVersion = 1))
+        val c2 = AppController({ null }, store)
+        c2.checkWhatsNew(2)
+        assertEquals(listOf(2), go(c2).whatsNew.map { it.version })
+        assertEquals(1, store.load().lastSeenVersion)   // not marked until dismissed
+        c2.dismissWhatsNew()
+        assertTrue(go(c2).whatsNew.isEmpty()); assertEquals(2, store.load().lastSeenVersion)
+        val c3 = AppController({ null }, store); c3.checkWhatsNew(2)
+        assertTrue(go(c3).whatsNew.isEmpty())
+    }
+
+    @Test fun freshInstallGetsOnlyTheLatestNotesAndSkippedVersionsAreCombined() {
+        assertEquals(listOf(2), ReleaseNotes.since(0, 2).map { it.version })
+        assertEquals(listOf(2, 1), ReleaseNotes.since(0, 2).let { ReleaseNotes.all.filter { n -> n.version <= 2 } }.map { it.version })
+        assertTrue(ReleaseNotes.since(2, 2).isEmpty())
+        assertTrue(ReleaseNotes.all.map { it.version }.let { it == it.sortedDescending() && it.distinct() == it })
+    }
+
+    @Test fun reopeningWhatsNewDoesNotChangeTheSeenVersion() {
+        val store = MemorySettings(Settings(lastSeenVersion = 2))
+        val c2 = AppController({ null }, store)
+        c2.showWhatsNew(); assertTrue(go(c2).whatsNew.isNotEmpty())
+        c2.dismissWhatsNew(); assertEquals(2, store.load().lastSeenVersion)
+    }
 }

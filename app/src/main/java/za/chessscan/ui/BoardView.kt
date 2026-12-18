@@ -63,6 +63,9 @@ fun BoardView(
     onTap: (Int) -> Unit = {},
 ) {
     val images = rememberPieceImages()
+    val boardColors = LocalBoardColors.current
+    val BoardLight = boardColors.light
+    val BoardDark = boardColors.dark
     val label = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD } }
     Canvas(
         modifier
