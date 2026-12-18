@@ -77,6 +77,18 @@ class ScreenshotTest {
         shot("dark-wood") { ChessTheme(ThemeMode.DARK, Palette.WOOD) { MainScreen(UiState(game = g, analysis = a, engineStatus = EngineStatus.READY), controller, onScan = {}) } }
     }
 
+    @Test fun onlineWaiting() {
+        val o = OnlineUi(OnlinePhase.WAITING, code = "K7P2QX", youWhite = true, link = "https://chess.annandale.me/j/K7P2QX")
+        shot("online-waiting") { ChessTheme { MainScreen(UiState(online = o), controller, onScan = {}) } }
+    }
+
+    @Test fun onlinePlaying() {
+        val line = Openings.all.first { it.name == "Italian Game" }.toGame()
+        val o = OnlineUi(OnlinePhase.PLAYING, code = "K7P2QX", youWhite = false, clockKey = "5+0", clock = za.chessscan.online.ClockSpec(300000, 0),
+            remainingWhiteMs = 241_000, remainingBlackMs = 187_000, receivedAtMs = 0, connected = true, opponentConnected = true, drawOfferedByYou = false)
+        shot("online-playing") { ChessTheme { MainScreen(UiState(game = line, flipped = true, online = o), controller, onScan = {}) } }
+    }
+
     @Test fun learnDialog() {
         shot("learn-dialog") { ChessTheme { LearnDialog(onDismiss = {}) { _, _, _ -> } } }
     }

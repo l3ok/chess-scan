@@ -5,6 +5,12 @@ data class ReleaseNote(val version: Int, val title: String, val items: List<Stri
 /** Newest first. Add an entry here for every release that users should hear about; the version is the Android versionCode. */
 object ReleaseNotes {
     val all: List<ReleaseNote> = listOf(
+        ReleaseNote(4, "Version 4", listOf(
+            "Play other people online: tap Online, then create a game and share the invite code, join a friend's code, or find an opponent with quick match.",
+            "Choose a clock (3+2, 5, 10 or 15+10 minutes) or play without one. Resign, offer and accept draws, and reconnect if your signal drops.",
+            "Engine help is switched off during online games so play is fair. After the game, tap Close and analyse to review it with Stockfish.",
+            "Online play talks to a game server (chess.annandale.me). It only sees the moves of the game; no accounts, names or personal details.",
+        )),
         ReleaseNote(3, "Version 3", listOf(
             "In-app updates: the app checks GitHub for a newer release when it opens and offers to download and install it. Settings has Check now, an on/off switch and an optional token for a private repository.",
             "This adds two permissions: internet (only to reach GitHub for updates) and installing apps (to hand the update to Android).",

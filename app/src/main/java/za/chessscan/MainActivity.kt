@@ -15,6 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.AndroidViewModel
 import za.chessscan.engine.ProcessTransport
 import za.chessscan.engine.UciEngine
+import za.chessscan.online.HttpOnlineApi
+import za.chessscan.online.Seat
 import za.chessscan.update.GitHubUpdateSource
 import za.chessscan.ui.ChessTheme
 import za.chessscan.ui.UpdateDialog
@@ -47,6 +49,20 @@ class PrefsSettings(ctx: Context) : SettingsStore {
     }
 }
 
+/** Remembers the online game in progress, so it survives the app being closed. */
+class PrefsSession(ctx: Context) : SessionStore {
+    private val p = ctx.getSharedPreferences("online", Context.MODE_PRIVATE)
+    override fun load(): Seat? {
+        val code = p.getString("code", null) ?: return null
+        val secret = p.getString("secret", null) ?: return null
+        return Seat(code, secret, p.getBoolean("white", true), p.getString("clock", "none") ?: "none")
+    }
+    override fun save(seat: Seat?) {
+        if (seat == null) p.edit().clear().apply()
+        else p.edit().putString("code", seat.code).putString("secret", seat.secret).putBoolean("white", seat.white).putString("clock", seat.clockKey).apply()
+    }
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val handler = Handler(Looper.getMainLooper())
     val controller = AppController(
@@ -60,6 +76,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         },
         settingsStore = PrefsSettings(app),
         updateSource = GitHubUpdateSource("l3ok/chess-scan"),
+        onlineApi = HttpOnlineApi(),
+        sessionStore = PrefsSession(app),
         post = { r -> if (Looper.myLooper() == Looper.getMainLooper()) r() else handler.post(r) },
     ).also { it.start() }
 
@@ -88,6 +106,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (versionCode > 0) { controller.checkWhatsNew(versionCode); controller.checkForUpdate(versionCode) }
+        controller.restoreOnline()
     }
     init {
         controller.onPhotoBoardConfirmed = { pos -> if (controller.state.value.settings.saveSamples) scan.saveSample(pos) }
@@ -122,6 +141,25 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /** chessscan://join/CODE or https://<server>/j/CODE */
+    private fun handleLink(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        val code = when {
+            data.scheme == "chessscan" && data.host == "join" -> data.pathSegments.firstOrNull()
+            data.pathSegments.size == 2 && data.pathSegments[0] == "j" -> data.pathSegments[1]
+            else -> null
+        } ?: return
+        intent.data = null
+        vm.controller.onlineJoin(code)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); handleLink(intent) }
+
+    private fun shareText(text: String) {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, text) }
+        startActivity(android.content.Intent.createChooser(send, "Invite a friend"))
+    }
+
     override fun onDestroy() { vm.controller.onInstallReady = null; super.onDestroy() }
 
     override fun onStop() { super.onStop(); vm.controller.pause() }
@@ -131,6 +169,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         vm.controller.onInstallReady = ::installApk
+        handleLink(intent)
         setContent {
             val themeState by vm.controller.state.collectAsState()
             ChessTheme(themeState.settings.themeMode, themeState.settings.palette) {
@@ -145,7 +184,7 @@ class MainActivity : ComponentActivity() {
                     state.scan != null -> ScanScreen(vm.controller, vm.scan)
                     else -> MainScreen(state, vm.controller, onScan = { vm.scan.clear(); vm.controller.openScan() },
                         savedScans = { vm.scan.sampleCount() }, onShareScans = ::shareScans,
-                        onCheckUpdate = { vm.controller.checkForUpdate(vm.versionCode, manual = true) }, version = vm.versionCode)
+                        onCheckUpdate = { vm.controller.checkForUpdate(vm.versionCode, manual = true) }, version = vm.versionCode, onShareText = ::shareText)
                 }
             }
         }

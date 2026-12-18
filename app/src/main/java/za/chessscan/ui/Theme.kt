@@ -37,8 +37,10 @@ private fun look(
     dp: Long, dOn: Long, dSec: Long, dBg: Long, dVar: Long,
 ) = Look(
     BoardColors(Color(boardLight), Color(boardDark)),
-    lightColorScheme(primary = Color(lp), onPrimary = Color.White, secondary = Color(lSec), background = Color(lBg), surface = Color(lBg), surfaceVariant = Color(lVar), secondaryContainer = Color(lVar)),
-    darkColorScheme(primary = Color(dp), onPrimary = Color(dOn), secondary = Color(dSec), background = Color(dBg), surface = Color(dBg), surfaceVariant = Color(dVar), secondaryContainer = Color(dVar), onSecondaryContainer = Color(dSec)),
+    lightColorScheme(primary = Color(lp), onPrimary = Color.White, secondary = Color(lSec), background = Color(lBg), surface = Color(lBg), surfaceVariant = Color(lVar), secondaryContainer = Color(lVar),
+        primaryContainer = androidx.compose.ui.graphics.lerp(Color(boardDark), Color.White, 0.55f), onPrimaryContainer = Color(0xFF1B1B1B)),
+    darkColorScheme(primary = Color(dp), onPrimary = Color(dOn), secondary = Color(dSec), background = Color(dBg), surface = Color(dBg), surfaceVariant = Color(dVar), secondaryContainer = Color(dVar), onSecondaryContainer = Color(dSec),
+        primaryContainer = androidx.compose.ui.graphics.lerp(Color(boardDark), Color.Black, 0.45f), onPrimaryContainer = Color.White),
 )
 
 private val Looks = mapOf(

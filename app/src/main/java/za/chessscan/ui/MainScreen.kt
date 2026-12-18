@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import za.chessscan.*
 import za.chessscan.chess.*
 import za.chessscan.engine.Eval
+import za.chessscan.online.ClockChoice
 
 fun describe(eval: Eval): String = when {
     eval.mate != null -> if (eval.mate > 0) "White mates in ${eval.mate}" else "Black mates in ${-eval.mate}"
@@ -37,11 +38,13 @@ fun describe(eval: Eval): String = when {
 }
 
 @Composable
-fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}, onCheckUpdate: () -> Unit = {}, version: Int = 0) {
+fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans: () -> Int = { 0 }, onShareScans: () -> Unit = {}, onCheckUpdate: () -> Unit = {}, version: Int = 0, onShareText: (String) -> Unit = {}) {
     var showNewGame by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showLearn by remember { mutableStateOf(false) }
+    var showOnline by remember { mutableStateOf(false) }
     val learn = state.learn
+    val online = state.online
     val pos = state.position
     val analysis = state.analysis
     val best = analysis?.lines?.firstOrNull()?.eval
@@ -53,7 +56,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            if (online == null) Surface(tonalElevation = 3.dp) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onScan, modifier = Modifier.weight(1f)) { Text("Scan photo", maxLines = 1) }
                     FilledTonalButton(onClick = { showNewGame = true }, modifier = Modifier.weight(1f)) { Text("New game", maxLines = 1) }
@@ -68,16 +71,18 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Chess Scan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showLearn = true }) { Text("Learn opening") }
+                TextButton(onClick = { showLearn = true }, enabled = online == null) { Text("Learn") }
+                TextButton(onClick = { showOnline = true }, enabled = online == null) { Text("Online") }
                 TextButton(onClick = { showSettings = true }) { Text("Settings") }
             }
 
             Banner(state)
 
-            if (learn == null) {
+            if (learn == null && online == null) {
                 ScoreHeader(best, analysis?.depth ?: 0, state)
                 EvalBar(best)
             }
+            if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = true)
 
             val arrows = remember(analysis, learn?.hint) {
                 learn?.hint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: analysis?.lines.orEmpty().mapNotNull { l ->
@@ -97,7 +102,9 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 onTap = c::onSquareTap,
             )
 
-            if (learn != null) LearnPanel(learn, state, c) { showLearn = true }
+            if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = false)
+            if (online != null) OnlinePanel(online, state, c, onShareText)
+            else if (learn != null) LearnPanel(learn, state, c) { showLearn = true }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Next to move:", style = MaterialTheme.typography.labelLarge)
                 FilterChip(selected = pos.whiteToMove, onClick = { c.setSideToMove(true) }, label = { Text("White") })
@@ -107,7 +114,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("Undo") }
             }
 
-            if (learn == null) BestMoves(state, c)
+            if (learn == null && online == null) BestMoves(state, c)
 
             if (state.game.moves.isNotEmpty()) {
                 Text(state.game.moveText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
@@ -131,6 +138,10 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         c.updateSettings(state.settings.copy(opponentElo = elo))
         c.newGame(white, opening, vs, elo)
     }
+    if (showOnline) OnlineDialog(onDismiss = { showOnline = false },
+        onCreate = { color, clock -> showOnline = false; c.onlineCreate(color, clock) },
+        onJoin = { code -> showOnline = false; c.onlineJoin(code) },
+        onQuick = { clock -> showOnline = false; c.onlineQuickMatch(clock) })
     if (showLearn) LearnDialog(onDismiss = { showLearn = false }) { opening, white, mode ->
         showLearn = false
         c.startLearning(opening, white, mode)
@@ -289,4 +300,102 @@ private fun LearnPanel(l: LearnState, state: UiState, c: AppController, onPickAn
             }
         }
     }
+}
+
+private fun formatClock(ms: Long): String {
+    val total = (ms + 999) / 1000
+    val h = total / 3600; val m = (total % 3600) / 60; val sec = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/** Name and clock of one player, shown above (the opponent) and below (you) the board. */
+@Composable
+private fun PlayerBar(o: OnlineUi, state: UiState, c: AppController, top: Boolean) {
+    // The side drawn at the top is the one that is not at the bottom: you are at the bottom unless the board is flipped.
+    val white = if (top) !o.youWhite else o.youWhite
+    val label = (if (white) "White" else "Black") + if (top) "" else " (you)"
+    var now by remember { mutableLongStateOf(c.nowMs()) }
+    if (o.clock != null && o.active) LaunchedEffect(o.receivedAtMs, o.phase) {
+        while (true) { now = c.nowMs(); kotlinx.coroutines.delay(250) }
+    }
+    val toMove = state.position.whiteToMove == white && o.active
+    val ms = o.remainingMs(white, state.position.whiteToMove, now)
+    Surface(
+        color = if (toMove) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label + if (top && !o.opponentConnected && o.active) " — disconnected" else "", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (ms != null) Text(formatClock(ms), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (ms < 20_000 && toMove) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun OnlinePanel(o: OnlineUi, state: UiState, c: AppController, onShareText: (String) -> Unit) {
+    var confirmResign by remember { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (o.phase) {
+                OnlinePhase.CONNECTING -> {
+                    Text("Connecting…", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = c::onlineLeave) { Text("Cancel") }
+                }
+                OnlinePhase.SEARCHING -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Looking for an opponent…", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text("Matching with someone who chose the same clock (${ClockChoice.entries.firstOrNull { it.key == o.clockKey }?.label ?: o.clockKey}). This waits up to two minutes.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = c::onlineLeave) { Text("Cancel") }
+                }
+                OnlinePhase.WAITING -> {
+                    Text("Waiting for your opponent", style = MaterialTheme.typography.titleMedium)
+                    Text("Share this code. They open Chess Scan, tap Online and enter it.", style = MaterialTheme.typography.bodySmall)
+                    Text(o.code ?: "", fontSize = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Text("You play ${if (o.youWhite) "White" else "Black"}.", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            val code = o.code ?: return@Button
+                            onShareText("Play chess with me in Chess Scan! Game code: $code" + (o.link?.let { "\n$it" } ?: ""))
+                        }) { Text("Share invite") }
+                        TextButton(onClick = c::onlineLeave) { Text("Cancel game") }
+                    }
+                }
+                OnlinePhase.PLAYING -> {
+                    val myTurn = state.position.whiteToMove == o.youWhite
+                    Text(
+                        when {
+                            !o.connected -> "Reconnecting…"
+                            myTurn -> "Your move"
+                            else -> "Opponent's move"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text("You play ${if (o.youWhite) "White" else "Black"} · game ${o.code}. Engine help is off in online games.", style = MaterialTheme.typography.bodySmall)
+                    if (o.drawOfferedByYou == false) {
+                        Text("Your opponent offers a draw.", fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = c::onlineAcceptDraw) { Text("Accept") }
+                            FilledTonalButton(onClick = c::onlineDeclineDraw) { Text("Decline") }
+                        }
+                    } else if (o.drawOfferedByYou == true) Text("Draw offered — waiting for an answer.", style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { confirmResign = true }) { Text("Resign") }
+                        FilledTonalButton(onClick = c::onlineOfferDraw, enabled = o.drawOfferedByYou == null) { Text("Offer draw") }
+                    }
+                }
+                OnlinePhase.FINISHED -> {
+                    Text(state.result ?: "Game over", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = c::onlineLeave) { Text("Close and analyse the game") }
+                }
+            }
+        }
+    }
+    if (confirmResign) AlertDialog(
+        onDismissRequest = { confirmResign = false },
+        title = { Text("Resign this game?") },
+        confirmButton = { TextButton(onClick = { confirmResign = false; c.onlineResign() }) { Text("Resign") } },
+        dismissButton = { TextButton(onClick = { confirmResign = false }) { Text("Keep playing") } },
+    )
 }

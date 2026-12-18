@@ -43,3 +43,10 @@ Pushing a tag `vN` runs `.github/workflows/release.yml`: it fetches Stockfish, r
 `chess-scan-vN.apk` to a GitHub release. To keep updates installing over earlier builds, store the signing key once:
 
     base64 -w0 ~/.android/debug.keystore | gh secret set ANDROID_KEYSTORE_B64
+
+## Online play
+
+Players can play each other from the app: create a game and share a code, join a code, or quick-match. The game server is a small
+Cloudflare Worker with Durable Objects in `server/` (it validates every move, runs the clocks and relays moves over WebSockets).
+It stores only the moves of a game for as long as the game lasts, and a finished game is deleted after an hour. No accounts, no names,
+no chat. Online games disable the engine hints. See `server/README.md` to run or deploy your own server.

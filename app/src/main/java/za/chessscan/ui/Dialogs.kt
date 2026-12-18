@@ -17,6 +17,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import za.chessscan.LearnMode
 import za.chessscan.AppController
+import za.chessscan.online.ClockChoice
 import za.chessscan.Palette
 import za.chessscan.UpdateUi
 import za.chessscan.ReleaseNote
@@ -258,6 +259,42 @@ fun UpdateDialog(u: UpdateUi, c: AppController) {
             if (u.progress == null) Row {
                 TextButton(onClick = { c.dismissUpdate(skip = true) }) { Text("Skip this version") }
                 TextButton(onClick = { c.dismissUpdate() }) { Text("Later") }
+            }
+        },
+    )
+}
+
+@Composable
+fun OnlineDialog(onDismiss: () -> Unit, onCreate: (color: String, ClockChoice) -> Unit, onJoin: (String) -> Unit, onQuick: (ClockChoice) -> Unit) {
+    var side by remember { mutableStateOf("random") }
+    var clock by remember { mutableStateOf(ClockChoice.RAPID10) }
+    var code by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Play online") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Game settings", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((label, v) in listOf("White" to "w", "Black" to "b", "Random" to "random")) FilterChip(selected = side == v, onClick = { side = v }, label = { Text(label) })
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (c in ClockChoice.entries) FilterChip(selected = clock == c, onClick = { clock = c }, label = { Text(c.label) })
+                }
+                Text("Clock: minutes, or minutes + seconds added per move.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                Button(onClick = { onCreate(side, clock) }, modifier = Modifier.fillMaxWidth()) { Text("Create a game and invite a friend") }
+                Button(onClick = { onQuick(clock) }, modifier = Modifier.fillMaxWidth()) { Text("Find an opponent now") }
+                Text("(Side applies to invitations. A quick match picks colours at random.)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                HorizontalDivider()
+                Text("Have a code?", style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(6) },
+                        label = { Text("Game code") }, singleLine = true, modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = { onJoin(code) }, enabled = code.length == 6) { Text("Join") }
+                }
             }
         },
     )

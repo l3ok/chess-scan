@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import za.chessscan.chess.*
 import za.chessscan.engine.*
+import za.chessscan.online.*
 import za.chessscan.update.*
 import java.io.File
 
@@ -51,6 +52,62 @@ data class UpdateUi(
     val progress: Float? = null,
     val ready: File? = null,
 )
+
+enum class OnlinePhase { CONNECTING, WAITING, SEARCHING, PLAYING, FINISHED }
+
+/** State of an online game; the board itself lives in [UiState.game]. */
+data class OnlineUi(
+    val phase: OnlinePhase,
+    val code: String? = null,
+    val youWhite: Boolean = true,
+    val clockKey: String = "none",
+    val clock: ClockSpec? = null,
+    val remainingWhiteMs: Long = 0,
+    val remainingBlackMs: Long = 0,
+    /** Local time ([AppController]'s elapsed clock) at which the remaining times above were received. */
+    val receivedAtMs: Long = 0,
+    /** Time the side to move had already used when the state was received. */
+    val moverUsedMs: Long = 0,
+    val connected: Boolean = false,
+    val opponentConnected: Boolean = true,
+    /** null = no draw offer; true = you offered; false = the opponent offered. */
+    val drawOfferedByYou: Boolean? = null,
+    val result: GameResult? = null,
+    val link: String? = null,
+) {
+    val active: Boolean get() = phase == OnlinePhase.PLAYING
+    /** Time left for a side, counting down for the side to move. Null when there is no clock. */
+    fun remainingMs(white: Boolean, whiteToMove: Boolean, nowMs: Long): Long? {
+        if (clock == null) return null
+        val rem = if (white) remainingWhiteMs else remainingBlackMs
+        if (!active || white != whiteToMove) return rem
+        return (rem - moverUsedMs - (nowMs - receivedAtMs)).coerceAtLeast(0)
+    }
+}
+
+interface SessionStore {
+    fun load(): Seat?
+    fun save(seat: Seat?)
+}
+
+class MemorySession(private var s: Seat? = null) : SessionStore {
+    override fun load() = s
+    override fun save(seat: Seat?) { s = seat }
+}
+
+fun onlineResultText(r: GameResult, youWhite: Boolean): String {
+    val who = { white: Boolean -> if (white) "White" else "Black" }
+    val w = r.winnerWhite
+    return when (r.reason) {
+        "checkmate" -> "Checkmate — ${who(w!!)} wins" + if (w == youWhite) " (you won)" else " (you lost)"
+        "resignation" -> "${who(!w!!)} resigned — ${who(w)} wins"
+        "timeout" -> "${who(!w!!)} ran out of time — ${who(w)} wins"
+        "stalemate" -> "Stalemate — draw"
+        "agreement" -> "Draw by agreement"
+        "abandoned" -> "The game was abandoned"
+        else -> "Draw"
+    }
+}
 
 data class VsEngine(val userWhite: Boolean, val elo: Int)
 
@@ -118,6 +175,7 @@ data class UiState(
     /** Release notes to show (newest first) because the app was updated; empty when there is nothing new. */
     val whatsNew: List<ReleaseNote> = emptyList(),
     val update: UpdateUi = UpdateUi(),
+    val online: OnlineUi? = null,
 ) {
     val position: Position get() = game.position
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
@@ -133,9 +191,17 @@ class AppController(
     private val updateSource: UpdateSource? = null,
     private val background: (() -> Unit) -> Unit = { Thread(it, "updater").apply { isDaemon = true }.start() },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onlineApi: OnlineApi? = null,
+    private val sessionStore: SessionStore = MemorySession(),
+    /** Runs a task after a delay (used to retry a dropped connection). */
+    private val scheduler: (Long, () -> Unit) -> Unit = { d, r -> retryTimer.schedule(object : java.util.TimerTask() { override fun run() = r() }, d) },
+    /** Monotonic milliseconds, for the game clocks. */
+    private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val _state = MutableStateFlow(UiState(settings = settingsStore.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private companion object { val retryTimer by lazy { java.util.Timer("online-retry", true) } }
 
     private var engine: UciEngine? = null
     /** Called when a board that came from a photo is confirmed in the editor. */
@@ -156,6 +222,7 @@ class AppController(
     /** App is visible again: pick the analysis (or the engine's reply) back up. */
     fun resume() {
         val s = _state.value
+        if (s.online != null) { if (conn == null && lobby == null && seat != null && s.online.phase != OnlinePhase.FINISHED) connectGame(); return }
         if (s.editor != null || s.scan != null || s.thinking || s.analysis?.finished == true) return
         refresh()
     }
@@ -204,7 +271,7 @@ class AppController(
     private fun refresh() {
         engine?.stop()
         val s = _state.value
-        if (s.learn != null) {   // learning an opening: no engine involvement
+        if (s.learn != null || s.online != null) {   // learning an opening, or playing a person: no engine involvement
             requestId++
             _state.update { it.copy(analysis = null, thinking = false, problems = emptyList(), result = null) }
             return
@@ -257,6 +324,7 @@ class AppController(
         val s = _state.value
         if (s.promotion != null || s.editor != null || s.result != null || s.problems.isNotEmpty() || s.engineToMove) return
         if (s.learn != null && !s.learn.userTurn) return
+        if (s.online != null && !(s.online.active && s.position.whiteToMove == s.online.youWhite)) return
         val pos = s.position
         val sel = s.selected
         if (sel != null && sq in s.targets) {
@@ -283,6 +351,7 @@ class AppController(
 
     fun playMove(m: Move) {
         if (_state.value.learn != null) { learnMove(m); return }
+        if (_state.value.online != null) { onlineMove(m); return }
         _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
         refresh()
     }
@@ -298,7 +367,7 @@ class AppController(
 
     fun undo() {
         val s = _state.value
-        if (s.learn != null || s.game.moves.isEmpty()) return
+        if (s.learn != null || s.online != null || s.game.moves.isEmpty()) return
         var g = s.game.undo()
         val vs = s.vsEngine
         if (vs != null && g.moves.isNotEmpty() && g.position.whiteToMove != vs.userWhite) g = g.undo()
@@ -311,6 +380,7 @@ class AppController(
     /** Changes who moves next. The board becomes a fresh game from this position (earlier moves can't be kept). */
     fun setSideToMove(white: Boolean) {
         val s = _state.value
+        if (s.online != null) return
         if (s.position.whiteToMove == white) return
         val p = PositionValidator.sanitized(s.position.withTurn(white))
         _state.update { it.copy(game = Game.from(p), selected = null, targets = emptySet(), promotion = null, learn = null) }
@@ -320,6 +390,7 @@ class AppController(
     // ---- new game -------------------------------------------------------------------------------------------
 
     fun newGame(userWhite: Boolean, opening: Opening, playEngine: Boolean, elo: Int) {
+        if (_state.value.online != null) return
         val g = opening.toGame()
         _state.update {
             it.copy(
@@ -341,6 +412,7 @@ class AppController(
     // ---- learn an opening --------------------------------------------------------------------------------------
 
     fun startLearning(opening: Opening, userWhite: Boolean, mode: LearnMode) {
+        if (_state.value.online != null) return
         val line = opening.toGame().moves.map { it.move }
         if (line.isEmpty()) return
         val (l, g) = autoReply(LearnState(opening, line, userWhite, mode), Game.new())
@@ -550,6 +622,190 @@ class AppController(
         _state.update { it.copy(update = UpdateUi()) }
     }
 
+
+    // ---- online games ------------------------------------------------------------------------------------------
+
+    private var conn: Connection? = null
+    private var lobby: Connection? = null
+    private var seat: Seat? = null
+    private var connGen = 0
+    private var retries = 0
+
+    /** Create a game and wait for a friend to join with the code. */
+    fun onlineCreate(color: String, clock: ClockChoice) {
+        val api = onlineApi ?: return showMessage("Online play is not available in this build")
+        if (_state.value.online != null) return
+        beginOnline(OnlineUi(OnlinePhase.CONNECTING, clockKey = clock.key))
+        val gen = connGen
+        background {
+            val r = runCatching { api.create(color, clock.key) }
+            post {
+                if (gen != connGen) return@post
+                r.onSuccess { enterOnline(it) }.onFailure { failOnline("Could not create the game: ${it.message}") }
+            }
+        }
+    }
+
+    /** Join a friend's game by its code. */
+    fun onlineJoin(code: String) {
+        val api = onlineApi ?: return showMessage("Online play is not available in this build")
+        if (_state.value.online != null) return
+        beginOnline(OnlineUi(OnlinePhase.CONNECTING, code = code.trim().uppercase()))
+        val gen = connGen
+        background {
+            val r = runCatching { api.join(code.trim().uppercase()) }
+            post {
+                if (gen != connGen) return@post
+                r.onSuccess { enterOnline(it) }.onFailure { failOnline(it.message ?: "Could not join the game") }
+            }
+        }
+    }
+
+    /** Pair with whoever else is looking for a game with the same clock. */
+    fun onlineQuickMatch(clock: ClockChoice) {
+        val api = onlineApi ?: return showMessage("Online play is not available in this build")
+        if (_state.value.online != null) return
+        beginOnline(OnlineUi(OnlinePhase.SEARCHING, clockKey = clock.key))
+        val gen = connGen
+        lobby = api.connectLobby(clock.key, object : ConnectionListener {
+            override fun onOpen() {}
+            override fun onMessage(text: String) = post {
+                if (gen != connGen) return@post
+                when (val m = Protocol.parse(text)) {
+                    is ServerMessage.Matched -> { lobby = null; enterOnline(m.seat) }
+                    ServerMessage.NoMatch -> failOnline("Nobody else was looking for a game. Try again, or invite a friend.")
+                    else -> {}
+                }
+            }
+            override fun onClosed(httpStatus: Int?, reason: String) = post {
+                if (gen != connGen || lobby == null) return@post
+                failOnline(if (httpStatus == 426) "Please update Chess Scan to play online" else "Could not reach the game server")
+            }
+        })
+    }
+
+    /** Picks up a game that was in progress when the app was closed. */
+    fun restoreOnline() {
+        val saved = sessionStore.load() ?: return
+        if (onlineApi == null || _state.value.online != null) return
+        beginOnline(OnlineUi(OnlinePhase.CONNECTING, code = saved.code))
+        enterOnline(saved)
+    }
+
+    private fun beginOnline(o: OnlineUi) {
+        engine?.stop(); requestId++
+        connGen++
+        _state.update {
+            it.copy(
+                online = o, game = Game.new(), learn = null, vsEngine = null, editor = null, scan = null, analysis = null, thinking = false,
+                problems = emptyList(), result = null, selected = null, targets = emptySet(), promotion = null,
+            )
+        }
+    }
+
+    private fun failOnline(msg: String) {
+        lobby?.close(); lobby = null; conn?.close(); conn = null; connGen++
+        sessionStore.save(null); seat = null
+        _state.update { it.copy(online = null, message = msg) }
+        refresh()
+    }
+
+    private fun enterOnline(s: Seat) {
+        seat = s; retries = 0
+        sessionStore.save(s)
+        _state.update {
+            it.copy(flipped = !s.white, online = (it.online ?: OnlineUi(OnlinePhase.CONNECTING)).copy(code = s.code, youWhite = s.white, link = onlineApi?.inviteLink(s.code)))
+        }
+        connectGame()
+    }
+
+    private fun connectGame() {
+        val api = onlineApi ?: return
+        val s = seat ?: return
+        val gen = ++connGen
+        conn?.close()
+        conn = api.connectGame(s, object : ConnectionListener {
+            override fun onOpen() = post { if (gen == connGen) { retries = 0; _state.update { st -> st.copy(online = st.online?.copy(connected = true)) } } }
+            override fun onMessage(text: String) = post { if (gen == connGen) onServerMessage(Protocol.parse(text)) }
+            override fun onClosed(httpStatus: Int?, reason: String) = post { if (gen == connGen) onConnectionLost(httpStatus) }
+        })
+    }
+
+    private fun onConnectionLost(httpStatus: Int?) {
+        conn = null
+        val o = _state.value.online ?: return
+        _state.update { it.copy(online = o.copy(connected = false)) }
+        when (httpStatus) {
+            404, 403 -> { if (o.phase == OnlinePhase.FINISHED) return; failOnline("That game has ended or is no longer available") }
+            426 -> failOnline("Please update Chess Scan to play online")
+            else -> {
+                if (o.phase == OnlinePhase.FINISHED) return
+                val gen = connGen
+                val delay = minOf(15_000L, 1_000L shl minOf(retries++, 4))
+                scheduler(delay) { post { if (gen == connGen && conn == null && _state.value.online != null) connectGame() } }
+            }
+        }
+    }
+
+    private fun onServerMessage(m: ServerMessage?) {
+        when (m) {
+            is ServerMessage.Error -> showMessage(m.msg)
+            is ServerMessage.State -> applyServerState(m.s)
+            else -> {}
+        }
+    }
+
+    private fun applyServerState(st: ServerState) {
+        val o = _state.value.online ?: return
+        var g = Game.new()
+        for (u in st.moves) {
+            val mv = g.position.parseUci(u) ?: run { failOnline("The game went out of sync"); return }
+            g = g.play(mv)
+        }
+        val phase = when (st.status) { "waiting" -> OnlinePhase.WAITING; "active" -> OnlinePhase.PLAYING; else -> OnlinePhase.FINISHED }
+        _state.update {
+            it.copy(
+                game = g, selected = null, targets = emptySet(), promotion = null,
+                result = st.result?.let { r -> onlineResultText(r, st.white) },
+                online = o.copy(
+                    phase = phase, code = st.code, youWhite = st.white, clock = st.clock, clockKey = o.clockKey,
+                    remainingWhiteMs = st.remainingWhiteMs, remainingBlackMs = st.remainingBlackMs,
+                    receivedAtMs = elapsed(), moverUsedMs = (st.serverNowMs - st.turnSinceMs).coerceAtLeast(0),
+                    connected = true, opponentConnected = st.opponentConnected,
+                    drawOfferedByYou = st.drawOfferedByWhite?.let { w -> w == st.white }, result = st.result,
+                ),
+            )
+        }
+        if (phase == OnlinePhase.FINISHED) sessionStore.save(null)
+    }
+
+    private fun onlineMove(m: Move) {
+        val s = _state.value
+        val o = s.online ?: return
+        if (!o.active || s.position.whiteToMove != o.youWhite) return
+        // Show the move at once; the server's reply replaces the board with the truth (and corrects it if the move was refused).
+        _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
+        conn?.send(Protocol.move(m.uci))
+    }
+
+    fun nowMs(): Long = elapsed()
+
+    fun onlineResign() { conn?.send(Protocol.simple("resign")) }
+    fun onlineOfferDraw() { conn?.send(Protocol.simple("draw")) }
+    fun onlineAcceptDraw() { conn?.send(Protocol.simple("accept")) }
+    fun onlineDeclineDraw() { conn?.send(Protocol.simple("decline")) }
+
+    /** Leave the online screen. After a finished game the position stays for analysis; a game waiting for its opponent is cancelled. */
+    fun onlineLeave() {
+        val o = _state.value.online ?: return
+        if (o.phase == OnlinePhase.PLAYING) return   // resign first: leaving would strand the opponent
+        lobby?.close(); lobby = null; conn?.close(); conn = null; connGen++
+        sessionStore.save(null); seat = null
+        val keep = o.phase == OnlinePhase.FINISHED
+        _state.update { it.copy(online = null, result = null, game = if (keep) it.game else Game.new(), flipped = if (keep) it.flipped else false) }
+        refresh()
+    }
+
     // ---- settings ---------------------------------------------------------------------------------------------
 
     fun updateSettings(s: Settings) {
@@ -567,6 +823,7 @@ class AppController(
 
     fun openEditor() {
         val s = _state.value
+        if (s.online != null) return
         val p = s.position
         _state.update {
             it.copy(
@@ -579,6 +836,7 @@ class AppController(
 
     /** Opens the editor with a recognised board. [suspect] marks squares to double-check. */
     fun openEditorWith(board: List<Int>, whiteToMove: Boolean, suspect: Set<Int>, flipped: Boolean = false) {
+        if (_state.value.online != null) return
         val probe = Position(board.toIntArray(), whiteToMove, 0, -1)
         _state.update {
             it.copy(
@@ -638,7 +896,7 @@ class AppController(
     /** The editor's current position (for sampling / tests). */
     fun editorPosition(): Position? = _state.value.editor?.toPosition()
 
-    fun openScan() { engine?.stop(); _state.update { it.copy(scan = ScanUi(), selected = null, targets = emptySet()) } }
+    fun openScan() { if (_state.value.online != null) return; engine?.stop(); _state.update { it.copy(scan = ScanUi(), selected = null, targets = emptySet()) } }
     fun closeScan() { _state.update { it.copy(scan = null) }; refresh() }
     fun setScan(scan: ScanUi?) = _state.update { it.copy(scan = scan) }
 }
