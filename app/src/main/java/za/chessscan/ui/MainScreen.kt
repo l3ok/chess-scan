@@ -83,8 +83,10 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
             Banner(state)
 
             if (learn == null && online == null && train == null) {
-                ScoreHeader(best, analysis?.depth ?: 0, state)
-                EvalBar(best)
+                if (state.vsEngine == null || state.settings.showHints) {
+                    ScoreHeader(best, analysis?.depth ?: 0, state)
+                    EvalBar(best)
+                }
             }
             if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = true)
 
@@ -131,6 +133,11 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                     Text(
                         "Playing ${if (it.userWhite) "White" else "Black"} against Stockfish (about ${it.elo} Elo)",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                    )
+                    Text("Suggestions", style = MaterialTheme.typography.bodySmall)
+                    Switch(
+                        checked = state.settings.showHints, onCheckedChange = { c.updateSettings(state.settings.copy(showHints = it)) },
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                     TextButton(onClick = { c.endEngineGame() }) { Text("Stop playing") }
                 }
