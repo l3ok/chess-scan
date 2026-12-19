@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { CODE_RE, answerDraw, newGame, nextDeadline, offerDraw, playMove, randomCode, resign, takeSeat, tick, turnOf, view, type GameData } from "../src/game";
+import { CODE_RE, MAX_GIFTS, giftHint, useHint, answerDraw, newGame, nextDeadline, offerDraw, playMove, randomCode, resign, takeSeat, tick, turnOf, view, type GameData } from "../src/game";
 
 const started = (clock = "none", t = 1000): GameData => {
 	const g = newGame("ABC234", clock, t);
@@ -103,5 +103,27 @@ describe("expiry and views", () => {
 	});
 	it("makes codes that match the pattern", () => {
 		for (let i = 0; i < 200; i++) expect(randomCode()).toMatch(CODE_RE);
+	});
+});
+
+describe("gifted hints", () => {
+	it("lets a player give hints that the other spends on their own turn", () => {
+		const g = started();
+		expect(useHint(g, "w", 2000)).toEqual({ ok: false, error: "You have no hint to use" });
+		expect(giftHint(g, "b", 2000)).toEqual({ ok: true });            // Black gives White a hint
+		expect(view(g, "w", true, 2000).hints).toEqual({ have: 1, opponentHas: 0, canGive: MAX_GIFTS });
+		expect(view(g, "b", true, 2000).hints).toEqual({ have: 0, opponentHas: 1, canGive: MAX_GIFTS - 1 });
+		play(g, "w", "e2e4");
+		expect(useHint(g, "w", 3000)).toEqual({ ok: false, error: "Use the hint on your own turn" });
+		play(g, "b", "e7e5");
+		expect(useHint(g, "w", 4000)).toEqual({ ok: true });
+		expect(useHint(g, "w", 4000).ok).toBe(false);                     // spent
+	});
+	it("limits gifts and refuses them outside a running game", () => {
+		const g = started();
+		for (let i = 0; i < MAX_GIFTS; i++) expect(giftHint(g, "w", 2000).ok).toBe(true);
+		expect(giftHint(g, "w", 2000).ok).toBe(false);
+		expect(view(g, "b", true, 2000).hints.have).toBe(MAX_GIFTS);
+		const w = newGame("ABC234", "none", 0); expect(giftHint(w, "w", 0).ok).toBe(false);
 	});
 });

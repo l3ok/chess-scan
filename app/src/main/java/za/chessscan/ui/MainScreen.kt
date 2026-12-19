@@ -88,7 +88,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
             }
             if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = true)
 
-            val trainHint = trainArrowMove(train)
+            val trainHint = trainArrowMove(train) ?: online?.hint
             val arrows = remember(analysis, learn?.hint, trainHint) {
                 trainHint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: learn?.hint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: analysis?.lines.orEmpty().mapNotNull { l ->
                     val m = Move.fromUci(l.moves.first()) ?: return@mapNotNull null
@@ -383,7 +383,7 @@ private fun OnlinePanel(o: OnlineUi, state: UiState, c: AppController, onShareTe
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text("You play ${if (o.youWhite) "White" else "Black"} · game ${o.code}. Engine help is off in online games.", style = MaterialTheme.typography.bodySmall)
+                    Text("You play ${if (o.youWhite) "White" else "Black"} · game ${o.code}. Engine help is off unless your opponent gifts you a hint.", style = MaterialTheme.typography.bodySmall)
                     if (o.drawOfferedByYou == false) {
                         Text("Your opponent offers a draw.", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -391,6 +391,12 @@ private fun OnlinePanel(o: OnlineUi, state: UiState, c: AppController, onShareTe
                             FilledTonalButton(onClick = c::onlineDeclineDraw) { Text("Decline") }
                         }
                     } else if (o.drawOfferedByYou == true) Text("Draw offered — waiting for an answer.", style = MaterialTheme.typography.bodyMedium)
+                    if (o.hintsOpponentHas > 0) Text("Your opponent holds ${o.hintsOpponentHas} hint${if (o.hintsOpponentHas == 1) "" else "s"} from you.", style = MaterialTheme.typography.bodySmall)
+                    if (o.hintsHave > 0) Text("Your opponent gave you ${o.hintsHave} hint${if (o.hintsHave == 1) "" else "s"}. Use one on your own turn.", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (o.hintsHave > 0) Button(onClick = c::onlineUseHint, enabled = myTurn && !o.hintBusy) { Text(if (o.hintBusy) "Thinking…" else "Use hint (${o.hintsHave})") }
+                        FilledTonalButton(onClick = c::onlineGiftHint, enabled = o.giftsLeft > 0) { Text("Gift a hint (${o.giftsLeft} left)") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = { confirmResign = true }) { Text("Resign") }
                         FilledTonalButton(onClick = c::onlineOfferDraw, enabled = o.drawOfferedByYou == null) { Text("Offer draw") }

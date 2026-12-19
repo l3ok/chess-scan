@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-	CLOCKS, CODE_RE, FINISHED_KEEP_MS, PROTOCOL, answerDraw, newGame, nextDeadline, offerDraw, playMove, randomCode, randomSecret, resign, seatOf,
+	CLOCKS, CODE_RE, FINISHED_KEEP_MS, PROTOCOL, answerDraw, giftHint, newGame, nextDeadline, offerDraw, playMove, randomCode, randomSecret, resign, seatOf, useHint,
 	takeSeat, tick, view, type Color, type GameData,
 } from "./game";
 
@@ -118,6 +118,11 @@ export class Game extends DurableObject {
 			case "draw": out = offerDraw(g, seat, now); break;
 			case "accept": out = answerDraw(g, seat, true, now); break;
 			case "decline": out = answerDraw(g, seat, false, now); break;
+			case "gift": out = giftHint(g, seat, now); break;
+			case "usehint":
+				out = useHint(g, seat, now);
+				if (out.ok) ws.send(JSON.stringify({ v: PROTOCOL, t: "hintok" }));   // that player's own engine now analyses; the server never sees a move
+				break;
 			default: return;
 		}
 		if (!out.ok) ws.send(JSON.stringify({ v: PROTOCOL, t: "error", msg: out.error }));

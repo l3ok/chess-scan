@@ -41,6 +41,10 @@ data class ServerState(
     val drawOfferedByWhite: Boolean?,
     val result: GameResult?,
     val opponentConnected: Boolean,
+    /** Engine hints: how many you hold (gifted by the opponent), how many the opponent holds, how many more you may give. */
+    val hintsHave: Int = 0,
+    val hintsOpponentHas: Int = 0,
+    val giftsLeft: Int = 0,
 )
 
 sealed interface ServerMessage {
@@ -48,6 +52,8 @@ sealed interface ServerMessage {
     data class Error(val msg: String) : ServerMessage
     data class Matched(val seat: Seat) : ServerMessage
     data object NoMatch : ServerMessage
+    /** The server accepted a request to spend a gifted hint: look at the position with your own engine now. */
+    data object HintOk : ServerMessage
 }
 
 object Protocol {
@@ -65,11 +71,13 @@ object Protocol {
                     o.getString("code"), o.getString("you") == "w", o.getString("status"), moves, clock,
                     rem.getLong("w"), rem.getLong("b"), o.getLong("turnSince"), o.getLong("serverNow"),
                     when (o.optString("drawOffer")) { "w" -> true; "b" -> false; else -> null }, result, o.optBoolean("opponentConnected"),
+                    o.optJSONObject("hints")?.optInt("have") ?: 0, o.optJSONObject("hints")?.optInt("opponentHas") ?: 0, o.optJSONObject("hints")?.optInt("canGive") ?: 0,
                 ))
             }
             "error" -> ServerMessage.Error(o.optString("msg", "Error"))
             "matched" -> ServerMessage.Matched(Seat(o.getString("code"), o.getString("secret"), o.getString("color") == "w", o.optString("clock", "none")))
             "nomatch" -> ServerMessage.NoMatch
+            "hintok" -> ServerMessage.HintOk
             else -> null
         }
     } catch (e: Exception) { null }

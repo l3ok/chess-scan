@@ -60,4 +60,4 @@ against Stockfish. Progress is kept on the device only.
 Players can play each other from the app: create a game and share a code, join a code, or quick-match. The game server is a small
 Cloudflare Worker with Durable Objects in `server/` (it validates every move, runs the clocks and relays moves over WebSockets).
 It stores only the moves of a game for as long as the game lasts, and a finished game is deleted after an hour. No accounts, no names,
-no chat. Online games disable the engine hints. See `server/README.md` to run or deploy your own server.
+no chat. Online games disable the engine hints, except that a player may gift the other up to three hints per game, which the other spends on their own turn (their own engine then shows a move). See `server/README.md` to run or deploy your own server.

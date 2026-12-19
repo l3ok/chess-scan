@@ -66,6 +66,37 @@ class OnlineControllerTest {
         assertEquals(2, c.state.value.game.moves.size)
     }
 
+    private fun withHints(json: String, have: Int, opp: Int, canGive: Int) =
+        JSONObject(json).put("hints", JSONObject().put("have", have).put("opponentHas", opp).put("canGive", canGive)).toString()
+
+    @Test fun giftedHintsAreShownSpentAndAnsweredByTheLocalEngine() {
+        val t = za.chessscan.engine.FakeTransport()
+        val c = AppController(engineFactory = { za.chessscan.engine.UciEngine(t, minEmitIntervalMs = 0) }, onlineApi = api, sessionStore = session, background = { it() }, elapsed = { now })
+        c.onlineJoin("abc234")
+        push(withHints(stateJson("b", "active", listOf("e2e4")), have = 1, opp = 0, canGive = 3))
+        val o = c.state.value.online!!
+        assertEquals(1, o.hintsHave); assertEquals(3, o.giftsLeft)
+        c.onlineGiftHint(); assertEquals("""{"t":"gift"}""", api.games.last().sent.last())
+        c.onlineUseHint(); assertEquals("""{"t":"usehint"}""", api.games.last().sent.last())
+        push("""{"v":1,"t":"hintok"}""")                       // the server accepted: my own engine looks at the position
+        assertTrue(c.state.value.online!!.hintBusy)
+        t.emit("id name Stockfish"); t.emit("uciok"); t.emit("readyok")
+        t.emit("info depth 12 multipv 1 score cp -20 pv e7e5 g1f3"); t.emit("bestmove e7e5")
+        val h = c.state.value.online!!
+        assertFalse(h.hintBusy); assertEquals(Move(sq("e7"), sq("e5")), h.hint)
+        push(withHints(stateJson("b", "active", listOf("e2e4")), have = 0, opp = 0, canGive = 3))    // same position: the arrow stays
+        assertNotNull(c.state.value.online!!.hint)
+        push(withHints(stateJson("b", "active", listOf("e2e4", "e7e5")), have = 0, opp = 0, canGive = 3))
+        assertNull("a new move clears the hint", c.state.value.online!!.hint)
+    }
+
+    @Test fun aHintWithoutAnEngineSaysSo() {
+        val c = controller(); c.onlineJoin("abc234")
+        push(withHints(stateJson("b", "active", listOf("e2e4")), have = 1, opp = 0, canGive = 3))
+        push("""{"v":1,"t":"hintok"}""")
+        assertFalse(c.state.value.online!!.hintBusy); assertNotNull(c.state.value.message)
+    }
+
     @Test fun cannotMoveOutOfTurnOrWithOpponentPieces() {
         val c = controller(); c.onlineJoin("abc234")
         assertEquals("ABC234", c.state.value.online!!.code)

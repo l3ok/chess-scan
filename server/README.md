@@ -5,7 +5,7 @@ mate/draws, clocks, resign, draw offers); one `Lobby` object pairs quick-match p
 
 Protocol (version 1): `POST /api/create {color, clock}` and `POST /api/join {code}` hand out a seat (`code`, `secret`, `color`);
 then a WebSocket to `/ws/<code>?v=1&s=<secret>` receives a full `state` message after every change and sends
-`move`/`resign`/`draw`/`accept`/`decline`. Quick match: WebSocket `/ws/lobby?v=1&clock=5%2B0`. `/j/<code>` is an invitation page.
+`move`/`resign`/`draw`/`accept`/`decline`, plus `gift` (give the opponent one of up to 3 engine hints) and `usehint` (spend one on your own turn; the server answers `hintok` and your own engine then analyses — the server never sees an engine move). The state message carries `hints: {have, opponentHas, canGive}`; older servers and clients simply omit/ignore it. Quick match: WebSocket `/ws/lobby?v=1&clock=5%2B0`. `/j/<code>` is an invitation page.
 
 ```
 npm install

@@ -75,6 +75,13 @@ data class OnlineUi(
     val drawOfferedByYou: Boolean? = null,
     val result: GameResult? = null,
     val link: String? = null,
+    /** Engine hints gifted by the opponent that you still hold, how many you gave the opponent that are unspent, how many more you may give. */
+    val hintsHave: Int = 0,
+    val hintsOpponentHas: Int = 0,
+    val giftsLeft: Int = 0,
+    /** The move your own engine suggested after you spent a hint; cleared when the position changes. */
+    val hint: Move? = null,
+    val hintBusy: Boolean = false,
 ) {
     val active: Boolean get() = phase == OnlinePhase.PLAYING
     /** Time left for a side, counting down for the side to move. Null when there is no clock. */
@@ -810,6 +817,7 @@ class AppController(
         when (m) {
             is ServerMessage.Error -> showMessage(m.msg)
             is ServerMessage.State -> applyServerState(m.s)
+            ServerMessage.HintOk -> runOnlineHint()
             else -> {}
         }
     }
@@ -832,6 +840,8 @@ class AppController(
                     receivedAtMs = elapsed(), moverUsedMs = (st.serverNowMs - st.turnSinceMs).coerceAtLeast(0),
                     connected = true, opponentConnected = st.opponentConnected,
                     drawOfferedByYou = st.drawOfferedByWhite?.let { w -> w == st.white }, result = st.result,
+                    hintsHave = st.hintsHave, hintsOpponentHas = st.hintsOpponentHas, giftsLeft = st.giftsLeft,
+                    hint = if (st.moves.size == it.game.moves.size) o.hint else null,
                 ),
             )
         }
@@ -843,11 +853,31 @@ class AppController(
         val o = s.online ?: return
         if (!o.active || s.position.whiteToMove != o.youWhite) return
         // Show the move at once; the server's reply replaces the board with the truth (and corrects it if the move was refused).
-        _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
+        _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null, online = o.copy(hint = null)) }
         conn?.send(Protocol.move(m.uci))
     }
 
     fun nowMs(): Long = elapsed()
+
+    /** Give the opponent one engine hint to use whenever they like (a few per game). */
+    fun onlineGiftHint() { conn?.send(Protocol.simple("gift")) }
+    /** Spend a hint the opponent gave you: the server checks it is your turn, then your own engine looks at the position. */
+    fun onlineUseHint() { if (_state.value.online?.hintBusy != true) conn?.send(Protocol.simple("usehint")) }
+
+    private fun runOnlineHint() {
+        val s = _state.value
+        val o = s.online ?: return
+        val pos = s.position
+        _state.update { it.copy(online = o.copy(hintBusy = true)) }
+        trainSearch(pos.toFen(), 1, 1500) { a ->
+            val m = a?.lines?.firstOrNull()?.moves?.firstOrNull()?.let { pos.parseUci(it) }
+            _state.update { cur ->
+                val on = cur.online ?: return@update cur
+                cur.copy(online = on.copy(hintBusy = false, hint = if (cur.position == pos) m else on.hint))
+            }
+            if (m == null) showMessage("The engine is not available, so the hint could not be shown")
+        }
+    }
 
     fun onlineResign() { conn?.send(Protocol.simple("resign")) }
     fun onlineOfferDraw() { conn?.send(Protocol.simple("draw")) }

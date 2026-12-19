@@ -27,8 +27,12 @@ export type GameData = {
 	remaining: { w: number; b: number }; // ms, as of turnSince
 	turnSince: number; // epoch ms when the side to move started thinking
 	lastActivity: number;
+	/** Engine hints: held[c] = hints colour c has been given and not yet used; given[c] = hints colour c has given away. Absent in older games. */
+	hints?: { held: { w: number; b: number }; given: { w: number; b: number } };
 };
 
+/** Hints one player may give the other per game. */
+export const MAX_GIFTS = 3;
 export const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const ABANDON_UNTIMED_MS = 48 * 3600_000;
 const WAITING_EXPIRY_MS = 60 * 60_000;
@@ -117,6 +121,27 @@ export function answerDraw(g: GameData, who: Color, accept: boolean, now: number
 	return { ok: true };
 }
 
+function hintsOf(g: GameData) { return (g.hints ??= { held: { w: 0, b: 0 }, given: { w: 0, b: 0 } }); }
+
+/** [who] gives the opponent one engine hint, to be used whenever the opponent chooses (on their own turn). */
+export function giftHint(g: GameData, who: Color, now: number): MoveOutcome {
+	if (g.status !== "active") return { ok: false, error: "The game is not in progress" };
+	const h = hintsOf(g);
+	if (h.given[who] >= MAX_GIFTS) return { ok: false, error: "You have given all the hints you can in this game" };
+	h.given[who]++; h.held[other(who)]++; g.lastActivity = now;
+	return { ok: true };
+}
+
+/** [who] spends a hint they were given. Only on their own turn, when it can help. The caller then lets that player's own engine look. */
+export function useHint(g: GameData, who: Color, now: number): MoveOutcome {
+	if (g.status !== "active") return { ok: false, error: "The game is not in progress" };
+	if (turnOf(g) !== who) return { ok: false, error: "Use the hint on your own turn" };
+	const h = hintsOf(g);
+	if (h.held[who] <= 0) return { ok: false, error: "You have no hint to use" };
+	h.held[who]--; g.lastActivity = now;
+	return { ok: true };
+}
+
 /** Applies time-outs and expiry. Returns true when [g] changed. */
 export function tick(g: GameData, now: number): boolean {
 	if (g.status === "active") {
@@ -141,6 +166,7 @@ export function view(g: GameData, you: Color, opponentConnected: boolean, now: n
 		v: PROTOCOL, t: "state" as const, code: g.code, you, status: g.status, moves: g.moves,
 		clock: CLOCKS[g.clockKey], remaining: g.remaining, turnSince: g.turnSince, serverNow: now,
 		drawOffer: g.drawOffer, result: g.result, opponentConnected,
+		hints: { have: hintsOf(g).held[you], opponentHas: hintsOf(g).held[other(you)], canGive: MAX_GIFTS - hintsOf(g).given[you] },
 	};
 }
 
