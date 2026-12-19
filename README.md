@@ -10,6 +10,10 @@ Android app: photograph a chess board, read the position, and get Stockfish's fi
 * **New game** – choose your side (or random), an opening from a built-in list of 45 named lines, and optionally play against Stockfish
   at a chosen strength (about 1320–3190 Elo).
 * **Edit board** – place/remove pieces, set side to move, castling rights and en-passant.
+* **Learn** – study an opening move by move, practise it from memory, or test yourself; learned lines come back for review on a
+  spaced-repetition schedule.
+* **Train** – tactics puzzles by theme (easiest first), famous opening traps, endgame drills and sparring against Stockfish, "find the
+  best move" on any position, a game review that quizzes you on your biggest mistakes, and opening quizzes.
 
 ## Build
 
@@ -43,6 +47,13 @@ Pushing a tag `vN` runs `.github/workflows/release.yml`: it fetches Stockfish, r
 `chess-scan-vN.apk` to a GitHub release. To keep updates installing over earlier builds, store the signing key once:
 
     base64 -w0 ~/.android/debug.keystore | gh secret set ANDROID_KEYSTORE_B64
+
+## Training data
+
+`app/src/main/assets/puzzles.tsv` holds 540 puzzles chosen by `training/make_puzzles.py` from the
+[Lichess puzzle database](https://database.lichess.org/#puzzles) (CC0 / public domain). The traps, endgame drills, sparring lines and
+opening ideas are written in `app/src/main/java/za/chessscan/train/`; the endgame and sparring positions and each trap were checked
+against Stockfish. Progress is kept on the device only.
 
 ## Online play
 

@@ -17,6 +17,10 @@ import za.chessscan.engine.ProcessTransport
 import za.chessscan.engine.UciEngine
 import za.chessscan.online.HttpOnlineApi
 import za.chessscan.online.Seat
+import za.chessscan.train.ProgressStore
+import za.chessscan.train.Puzzle
+import za.chessscan.train.PuzzleThemes
+import za.chessscan.train.TrainProgress
 import za.chessscan.update.GitHubUpdateSource
 import za.chessscan.ui.ChessTheme
 import za.chessscan.ui.UpdateDialog
@@ -63,6 +67,13 @@ class PrefsSession(ctx: Context) : SessionStore {
     }
 }
 
+/** Puzzles solved, drills done and opening review dates; kept as one small text value. */
+class PrefsProgress(ctx: Context) : ProgressStore {
+    private val p = ctx.getSharedPreferences("train", Context.MODE_PRIVATE)
+    override fun load(): TrainProgress = TrainProgress.decode(p.getString("progress", null))
+    override fun save(p: TrainProgress) { this.p.edit().putString("progress", p.encode()).apply() }
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val handler = Handler(Looper.getMainLooper())
     val controller = AppController(
@@ -78,6 +89,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateSource = GitHubUpdateSource("l3ok/chess-scan"),
         onlineApi = HttpOnlineApi(),
         sessionStore = PrefsSession(app),
+        puzzleSource = { runCatching { app.assets.open("puzzles.tsv").bufferedReader().use { PuzzleThemes.parse(it.readText()) } }.getOrDefault(emptyList()) },
+        progressStore = PrefsProgress(app),
         post = { r -> if (Looper.myLooper() == Looper.getMainLooper()) r() else handler.post(r) },
     ).also { it.start() }
 
@@ -177,6 +190,7 @@ class MainActivity : ComponentActivity() {
                 val editor = state.editor
                 BackHandler(enabled = editor != null) { vm.controller.editorCancel() }
                 BackHandler(enabled = editor == null && state.scan != null) { vm.scan.clear(); vm.controller.closeScan() }
+                BackHandler(enabled = editor == null && state.scan == null && state.train != null) { vm.controller.trainer.exit() }
                 if (state.whatsNew.isNotEmpty()) WhatsNewDialog(state.whatsNew, vm.controller::dismissWhatsNew)
                 else if (state.update.dialog && state.update.available != null) UpdateDialog(state.update, vm.controller)
                 when {

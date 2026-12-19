@@ -162,7 +162,7 @@ fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Setting
 }
 
 @Composable
-fun LearnDialog(onDismiss: () -> Unit, onStart: (Opening, userWhite: Boolean, LearnMode) -> Unit) {
+fun LearnDialog(onDismiss: () -> Unit, due: List<za.chessscan.train.DueOpening> = emptyList(), onStart: (Opening, userWhite: Boolean, LearnMode) -> Unit) {
     var white by remember { mutableStateOf(true) }
     var mode by remember { mutableStateOf(LearnMode.STUDY) }
     var picked by remember { mutableStateOf<Opening?>(null) }
@@ -172,7 +172,7 @@ fun LearnDialog(onDismiss: () -> Unit, onStart: (Opening, userWhite: Boolean, Le
         onDismissRequest = onDismiss,
         title = { Text("Learn an opening") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("I play as", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = white, onClick = { white = true; picked = null }, label = { Text("White") })
@@ -192,6 +192,13 @@ fun LearnDialog(onDismiss: () -> Unit, onStart: (Opening, userWhite: Boolean, Le
                     },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary,
                 )
+                if (due.isNotEmpty()) {
+                    Text("Due for review — tap to practise", style = MaterialTheme.typography.labelLarge)
+                    for (d in due.take(4)) TextButton(onClick = { onStart(d.opening, d.userWhite, LearnMode.PRACTICE) }) {
+                        Text("${d.opening.name} (${if (d.userWhite) "White" else "Black"})", maxLines = 1)
+                    }
+                    if (due.size > 4) Text("…and ${due.size - 4} more", style = MaterialTheme.typography.bodySmall)
+                }
                 LazyColumn(Modifier.heightIn(max = 230.dp)) {
                     items(list) { o ->
                         Row(Modifier.fillMaxWidth().clickable { picked = o }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

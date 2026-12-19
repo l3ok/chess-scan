@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.update
 import za.chessscan.chess.*
 import za.chessscan.engine.*
 import za.chessscan.online.*
+import za.chessscan.train.*
 import za.chessscan.update.*
 import java.io.File
 
@@ -176,6 +177,8 @@ data class UiState(
     val whatsNew: List<ReleaseNote> = emptyList(),
     val update: UpdateUi = UpdateUi(),
     val online: OnlineUi? = null,
+    /** Puzzle, drill, quiz or opening-card session, if one is running. */
+    val train: TrainRun? = null,
 ) {
     val position: Position get() = game.position
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
@@ -197,6 +200,9 @@ class AppController(
     private val scheduler: (Long, () -> Unit) -> Unit = { d, r -> retryTimer.schedule(object : java.util.TimerTask() { override fun run() = r() }, d) },
     /** Monotonic milliseconds, for the game clocks. */
     private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
+    puzzleSource: () -> List<Puzzle> = { emptyList() },
+    progressStore: ProgressStore = MemoryProgress(),
+    random: kotlin.random.Random = kotlin.random.Random.Default,
 ) {
     private val _state = MutableStateFlow(UiState(settings = settingsStore.load()))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -207,6 +213,30 @@ class AppController(
     /** Called when a board that came from a photo is confirmed in the editor. */
     var onPhotoBoardConfirmed: ((Position) -> Unit)? = null
     private var requestId = 0L
+
+    private val trainHost = object : TrainHost {
+        override val ui: UiState get() = _state.value
+        override fun update(f: (UiState) -> UiState) = _state.update(f)
+        override fun search(fen: String, whiteToMove: Boolean, multiPv: Int, movetimeMs: Int, done: (Analysis?) -> Unit) = trainSearch(fen, multiPv, movetimeMs, done)
+        override fun cancelSearch() { requestId++; engine?.stop() }
+        override fun refresh() = this@AppController.refresh()
+        override fun now() = clock()
+    }
+    /** Puzzles, drills, quizzes and opening practice. */
+    val trainer = Trainer(trainHost, progressStore, puzzleSource, random)
+
+    /** One engine search for the trainer; any newer search (or a cancel) makes this one's answer be dropped. */
+    private fun trainSearch(fen: String, multiPv: Int, movetimeMs: Int, done: (Analysis?) -> Unit) {
+        engine?.stop()
+        requestId++
+        val id = requestId
+        val e = ensureEngine() ?: run { done(null); return }
+        val pos = PositionValidator.sanitized(Position.fromFen(fen))
+        val req = SearchRequest(id, pos.toFen(), pos.whiteToMove, multiPv = multiPv, movetimeMs = movetimeMs)
+        e.search(req, object : SearchListener {
+            override fun onBestMove(bestMove: String?, analysis: Analysis) { post { if (id == requestId) done(analysis) } }
+        })
+    }
 
     // ---- engine lifecycle --------------------------------------------------------------------------------------
 
@@ -222,6 +252,8 @@ class AppController(
     /** App is visible again: pick the analysis (or the engine's reply) back up. */
     fun resume() {
         val s = _state.value
+        if (s.train is QuizRun) { trainer.resume(); return }
+        if (s.train is PuzzleRun || s.train is CardRun) return
         if (s.online != null) { if (conn == null && lobby == null && seat != null && s.online.phase != OnlinePhase.FINISHED) connectGame(); return }
         if (s.editor != null || s.scan != null || s.thinking || s.analysis?.finished == true) return
         refresh()
@@ -269,6 +301,8 @@ class AppController(
 
     /** (Re)starts analysis, or the engine's reply, for the current position. */
     private fun refresh() {
+        val tr = _state.value.train
+        if (tr is PuzzleRun || tr is CardRun || tr is QuizRun) return   // these never use the live analysis
         engine?.stop()
         val s = _state.value
         if (s.learn != null || s.online != null) {   // learning an opening, or playing a person: no engine involvement
@@ -281,16 +315,17 @@ class AppController(
         val result = if (problems.isEmpty()) resultText(s.game) else null
         requestId++
         _state.update { it.copy(analysis = null, thinking = false, problems = problems, result = result) }
-        if (problems.isNotEmpty() || result != null) return
+        if (problems.isNotEmpty() || result != null) { if (s.train is DrillRun) trainer.drillFinished(); return }
+        if (s.train is DrillRun && trainer.drillFinished()) return
         val vs = s.vsEngine
         val engineTurn = vs != null && pos.whiteToMove != vs.userWhite
-        if (!engineTurn && vs != null && !s.settings.showHints) { ensureEngine(); return }
+        if (!engineTurn && vs != null && (!s.settings.showHints || s.train is DrillRun)) { ensureEngine(); return }
         val e = ensureEngine() ?: return
         val safe = PositionValidator.sanitized(pos)
         val id = requestId
         _state.update { it.copy(thinking = true) }
         if (engineTurn) {
-            val req = SearchRequest(id, safe.toFen(), safe.whiteToMove, multiPv = 1, movetimeMs = 900, limitElo = vs!!.elo)
+            val req = SearchRequest(id, safe.toFen(), safe.whiteToMove, multiPv = 1, movetimeMs = 900, limitElo = vs!!.elo.takeIf { it < Drills.FULL_STRENGTH })
             e.search(req, object : SearchListener {
                 override fun onBestMove(bestMove: String?, analysis: Analysis) {
                     post { if (id == requestId) applyEngineMove(bestMove) }
@@ -324,6 +359,8 @@ class AppController(
         val s = _state.value
         if (s.promotion != null || s.editor != null || s.result != null || s.problems.isNotEmpty() || s.engineToMove) return
         if (s.learn != null && !s.learn.userTurn) return
+        val tr = s.train
+        if (tr is CardRun || (tr is PuzzleRun && tr.over) || (tr is QuizRun && tr.phase != QuizPhase.ASKING) || (tr is DrillRun && tr.outcome != null)) return
         if (s.online != null && !(s.online.active && s.position.whiteToMove == s.online.youWhite)) return
         val pos = s.position
         val sel = s.selected
@@ -352,6 +389,7 @@ class AppController(
     fun playMove(m: Move) {
         if (_state.value.learn != null) { learnMove(m); return }
         if (_state.value.online != null) { onlineMove(m); return }
+        _state.value.train.let { if (it != null && it !is DrillRun) { trainer.onMove(m); return } }
         _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
         refresh()
     }
@@ -367,7 +405,7 @@ class AppController(
 
     fun undo() {
         val s = _state.value
-        if (s.learn != null || s.online != null || s.game.moves.isEmpty()) return
+        if (s.learn != null || s.online != null || s.train != null || s.game.moves.isEmpty()) return
         var g = s.game.undo()
         val vs = s.vsEngine
         if (vs != null && g.moves.isNotEmpty() && g.position.whiteToMove != vs.userWhite) g = g.undo()
@@ -383,7 +421,7 @@ class AppController(
         if (s.online != null) return
         if (s.position.whiteToMove == white) return
         val p = PositionValidator.sanitized(s.position.withTurn(white))
-        _state.update { it.copy(game = Game.from(p), selected = null, targets = emptySet(), promotion = null, learn = null) }
+        _state.update { it.copy(game = Game.from(p), selected = null, targets = emptySet(), promotion = null, learn = null, train = null) }
         refresh()
     }
 
@@ -394,7 +432,7 @@ class AppController(
         val g = opening.toGame()
         _state.update {
             it.copy(
-                game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null, editor = null, scan = null, learn = null,
+                game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null, editor = null, scan = null, learn = null, train = null,
                 vsEngine = if (playEngine) VsEngine(userWhite, elo) else null,
                 message = null,
             )
@@ -419,7 +457,7 @@ class AppController(
         _state.update {
             it.copy(
                 game = g, flipped = !userWhite, selected = null, targets = emptySet(), promotion = null,
-                editor = null, scan = null, vsEngine = null, message = null, learn = l,
+                editor = null, scan = null, vsEngine = null, message = null, learn = l, train = null,
             )
         }
         refresh()
@@ -452,6 +490,7 @@ class AppController(
             val san = s.game.position.san(m)
             val (nl, ng) = autoReply(l.copy(index = l.index + 1, wrongTries = 0, hint = null, feedback = "$san — correct."), s.game.play(m))
             _state.update { it.copy(game = ng, learn = nl, selected = null, targets = emptySet(), promotion = null) }
+            if (nl.finished) trainer.recordLearn(nl.opening, nl.userWhite, nl.mode, nl.mistakes, nl.hints)
         } else {
             val tries = l.wrongTries + 1
             val auto = l.mode == LearnMode.PRACTICE && tries >= 2
@@ -484,6 +523,7 @@ class AppController(
         val san = s.game.position.san(m)
         val nl = l.copy(index = l.index + 1, feedback = san)
         _state.update { it.copy(game = it.game.play(m), learn = if (nl.finished) nl.copy(feedback = finishText(nl)) else nl, selected = null, targets = emptySet()) }
+        if (nl.finished) trainer.recordLearn(nl.opening, nl.userWhite, nl.mode, nl.mistakes, nl.hints)
     }
 
     fun learnBack() {
@@ -500,7 +540,7 @@ class AppController(
 
     /** Leave learning but keep the position on the board (free analysis). */
     fun exitLearning() {
-        _state.update { it.copy(learn = null, selected = null, targets = emptySet()) }
+        _state.update { it.copy(learn = null, train = null, selected = null, targets = emptySet()) }
         refresh()
     }
 
@@ -508,7 +548,7 @@ class AppController(
     fun learnPlayOn() {
         val s = _state.value
         val l = s.learn ?: return
-        _state.update { it.copy(learn = null, vsEngine = VsEngine(l.userWhite, s.settings.opponentElo), selected = null, targets = emptySet()) }
+        _state.update { it.copy(learn = null, train = null, vsEngine = VsEngine(l.userWhite, s.settings.opponentElo), selected = null, targets = emptySet()) }
         refresh()
     }
 
@@ -697,7 +737,7 @@ class AppController(
         connGen++
         _state.update {
             it.copy(
-                online = o, game = Game.new(), learn = null, vsEngine = null, editor = null, scan = null, analysis = null, thinking = false,
+                online = o, game = Game.new(), learn = null, train = null, vsEngine = null, editor = null, scan = null, analysis = null, thinking = false,
                 problems = emptyList(), result = null, selected = null, targets = emptySet(), promotion = null,
             )
         }
@@ -828,7 +868,7 @@ class AppController(
         _state.update {
             it.copy(
                 editor = EditorState(p.board.toList(), p.whiteToMove, p.castling, epFileOf(p.ep), flipped = it.flipped).validated(),
-                selected = null, targets = emptySet(), promotion = null, learn = null,
+                selected = null, targets = emptySet(), promotion = null, learn = null, train = null,
             )
         }
         engine?.stop()
@@ -844,7 +884,7 @@ class AppController(
                     board, whiteToMove, PositionValidator.possibleCastling(probe), -1,
                     flipped = flipped, fromPhoto = true, suspect = suspect,
                 ).validated(),
-                scan = null, selected = null, targets = emptySet(), promotion = null, learn = null,
+                scan = null, selected = null, targets = emptySet(), promotion = null, learn = null, train = null,
             )
         }
         engine?.stop()
@@ -888,7 +928,7 @@ class AppController(
         if (errors.isNotEmpty()) { _state.update { it.copy(editor = e.copy(errors = errors)) }; return false }
         val pos = e.toPosition()
         if (e.fromPhoto) onPhotoBoardConfirmed?.invoke(pos)
-        _state.update { it.copy(game = Game.from(pos), editor = null, vsEngine = null, learn = null, flipped = e.flipped, selected = null, targets = emptySet()) }
+        _state.update { it.copy(game = Game.from(pos), editor = null, vsEngine = null, learn = null, train = null, flipped = e.flipped, selected = null, targets = emptySet()) }
         refresh()
         return true
     }

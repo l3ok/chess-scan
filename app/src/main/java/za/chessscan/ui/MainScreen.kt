@@ -21,6 +21,7 @@ import za.chessscan.*
 import za.chessscan.chess.*
 import za.chessscan.engine.Eval
 import za.chessscan.online.ClockChoice
+import za.chessscan.train.*
 
 fun describe(eval: Eval): String = when {
     eval.mate != null -> if (eval.mate > 0) "White mates in ${eval.mate}" else "Black mates in ${-eval.mate}"
@@ -43,7 +44,9 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
     var showSettings by remember { mutableStateOf(false) }
     var showLearn by remember { mutableStateOf(false) }
     var showOnline by remember { mutableStateOf(false) }
+    var showTrain by remember { mutableStateOf(false) }
     val learn = state.learn
+    val train = state.train
     val online = state.online
     val pos = state.position
     val analysis = state.analysis
@@ -72,20 +75,22 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Chess Scan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showLearn = true }, enabled = online == null) { Text("Learn") }
+                TextButton(onClick = { showTrain = true }, enabled = online == null) { Text("Train") }
                 TextButton(onClick = { showOnline = true }, enabled = online == null) { Text("Online") }
                 TextButton(onClick = { showSettings = true }) { Text("Settings") }
             }
 
             Banner(state)
 
-            if (learn == null && online == null) {
+            if (learn == null && online == null && train == null) {
                 ScoreHeader(best, analysis?.depth ?: 0, state)
                 EvalBar(best)
             }
             if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = true)
 
-            val arrows = remember(analysis, learn?.hint) {
-                learn?.hint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: analysis?.lines.orEmpty().mapNotNull { l ->
+            val trainHint = trainArrowMove(train)
+            val arrows = remember(analysis, learn?.hint, trainHint) {
+                trainHint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: learn?.hint?.let { listOf(BoardArrow(it.from, it.to, LineColors[0], "")) } ?: analysis?.lines.orEmpty().mapNotNull { l ->
                     val m = Move.fromUci(l.moves.first()) ?: return@mapNotNull null
                     BoardArrow(m.from, m.to, LineColors[(l.rank - 1).coerceIn(0, 4)], l.rank.toString())
                 }
@@ -104,6 +109,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
 
             if (online != null && online.phase != OnlinePhase.SEARCHING) PlayerBar(online, state, c, top = false)
             if (online != null) OnlinePanel(online, state, c, onShareText)
+            else if (train != null) TrainPanel(train, state, c) { showTrain = true }
             else if (learn != null) LearnPanel(learn, state, c) { showLearn = true }
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Next to move:", style = MaterialTheme.typography.labelLarge)
@@ -114,12 +120,12 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("Undo") }
             }
 
-            if (learn == null && online == null) BestMoves(state, c)
+            if (learn == null && online == null && train == null) BestMoves(state, c)
 
             if (state.game.moves.isNotEmpty()) {
                 Text(state.game.moveText(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
             }
-            state.vsEngine?.let {
+            if (train == null) state.vsEngine?.let {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Playing ${if (it.userWhite) "White" else "Black"} against Stockfish (about ${it.elo} Elo)",
@@ -142,7 +148,10 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
         onCreate = { color, clock -> showOnline = false; c.onlineCreate(color, clock) },
         onJoin = { code -> showOnline = false; c.onlineJoin(code) },
         onQuick = { clock -> showOnline = false; c.onlineQuickMatch(clock) })
-    if (showLearn) LearnDialog(onDismiss = { showLearn = false }) { opening, white, mode ->
+    if (showTrain) TrainDialog(c.trainer, canQuiz = PositionValidator.validate(pos).isEmpty() && pos.legalMoves().isNotEmpty(), canReview = state.game.moves.size >= 4,
+        dueCount = c.trainer.dueOpenings().size, onDismiss = { showTrain = false }, onOpenLearn = { showTrain = false; showLearn = true },
+        onStart = { start -> showTrain = false; start() })
+    if (showLearn) LearnDialog(onDismiss = { showLearn = false }, due = c.trainer.dueOpenings()) { opening, white, mode ->
         showLearn = false
         c.startLearning(opening, white, mode)
     }
@@ -263,6 +272,7 @@ private fun LearnPanel(l: LearnState, state: UiState, c: AppController, onPickAn
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (l.mode == LearnMode.STUDY || l.finished) OpeningIdeas.of(l.opening.name)?.let { Text("Idea: $it", style = MaterialTheme.typography.bodySmall) }
             if (l.mode != LearnMode.STUDY) {
                 LinearProgressIndicator(progress = { l.userMovesDone.toFloat() / l.userMovesTotal }, modifier = Modifier.fillMaxWidth())
                 Text("Your moves: ${l.userMovesDone} of ${l.userMovesTotal}   ·   wrong tries: ${l.mistakes}", style = MaterialTheme.typography.bodySmall)

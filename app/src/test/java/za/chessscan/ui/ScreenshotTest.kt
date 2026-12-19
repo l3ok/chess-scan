@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.robolectric.RobolectricTestRunner
 import org.junit.Rule
@@ -17,6 +20,7 @@ import za.chessscan.chess.*
 import za.chessscan.engine.Analysis
 import za.chessscan.engine.Eval
 import za.chessscan.engine.PvLine
+import za.chessscan.train.*
 import java.io.File
 import java.io.FileOutputStream
 
@@ -91,6 +95,44 @@ class ScreenshotTest {
 
     @Test fun learnDialog() {
         shot("learn-dialog") { ChessTheme { LearnDialog(onDismiss = {}) { _, _, _ -> } } }
+    }
+
+    private val trainController = AppController(engineFactory = { null }, puzzleSource = { PuzzleThemes.parse(File("src/main/assets/puzzles.tsv").readText()) })
+
+    @Test fun puzzleScreen() {
+        val p = PuzzleThemes.parse(File("src/main/assets/puzzles.tsv").readText()).first { "fork" in it.themes }
+        val prep = p.prepare()!!
+        val run = PuzzleRun(p, "fork", prep.line, sessionSolved = 2, sessionTried = 3)
+        shot("train-puzzle") { ChessTheme { MainScreen(UiState(game = prep.game, flipped = !prep.solverWhite, train = run), trainController, onScan = {}) } }
+    }
+
+    @Test fun drillScreen() {
+        val d = Drills.byId("krk")!!
+        val run = DrillRun(d, 0, hint = Move(squareFromName("a1"), squareFromName("a7")))
+        shot("train-drill") { ChessTheme { MainScreen(UiState(game = d.startGame(), train = run, vsEngine = VsEngine(true, 3190)), trainController, onScan = {}) } }
+    }
+
+    @Test fun quizScreen() {
+        val g = Openings.all.first { it.name == "Italian Game" }.toGame()
+        val q = QuizRun("Review your game", listOf(QuizItem(g.position.toFen(), "Move 3... Black to move. In the game a6 was played, which gave away about 4.3 pawns. Find a better move.", "a6", 430),
+            QuizItem(g.position.toFen(), "x")), 0, QuizPhase.ASKING, feedback = "Not the engine's choice — try again.")
+        shot("train-quiz") { ChessTheme { MainScreen(UiState(game = g, flipped = true, train = q), trainController, onScan = {}) } }
+    }
+
+    @Test fun cardScreen() {
+        val o = Openings.all.first { it.name == "Sicilian: Najdorf" }
+        val choices = listOf("Sicilian: Dragon", "Sicilian: Najdorf", "Sicilian: Taimanov", "French Defence")
+        val run = CardRun(CardKind.NAME, listOf(CardQuestion(o, "Which opening is this?  ${o.moves}", choices, 1)), 0, 3, chosen = 0)
+        shot("train-card") { ChessTheme { MainScreen(UiState(game = o.toGame(), flipped = true, train = run), trainController, onScan = {}) } }
+    }
+
+    @Test fun trainDialog() {
+        shot("train-dialog") { ChessTheme { androidx.compose.material3.Surface { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.statusBarsPadding().padding(16.dp)) { TrainMenu(trainController.trainer, canQuiz = true, canReview = false, dueCount = 2, onOpenLearn = {}, onStart = {}) } } } }
+    }
+
+    @Test fun learnDialogWithDueLines() {
+        val due = listOf(DueOpening(Openings.all.first { it.name == "Ruy Lopez" }, true), DueOpening(Openings.all.first { it.name == "Sicilian: Najdorf" }, false))
+        shot("learn-due") { ChessTheme { LearnDialog(onDismiss = {}, due = due) { _, _, _ -> } } }
     }
 
     @Test fun mainScreenFlippedMate() {
