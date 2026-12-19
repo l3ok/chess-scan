@@ -148,6 +148,20 @@ class AppControllerTest {
         assertTrue(searches().last().startsWith("position fen 4k3/8/8/8/8/8/8/3QK3 b"))
     }
 
+    @Test fun backAndForwardStepThroughAFreeGameAndBothSidesCanMove() {
+        c.playMove(c.state.value.position.parseUci("e2e4")!!)
+        c.playMove(c.state.value.position.parseUci("e7e5")!!)          // the same person plays Black too
+        c.playMove(c.state.value.position.parseUci("g1f3")!!)
+        c.undo(); c.undo()
+        assertEquals(1, c.state.value.game.moves.size); assertTrue(c.state.value.canForward)
+        c.redo(); assertEquals("e5", c.state.value.game.moves.last().san)
+        c.undo(); c.playMove(c.state.value.position.parseUci("c7c5")!!)  // a different move drops the old line
+        assertFalse(c.state.value.canForward)
+        c.undo(); c.undo(); c.undo(); c.undo()
+        assertEquals(0, c.state.value.game.moves.size)
+        c.redo(); c.redo(); assertEquals("1. e4 c5", c.state.value.game.moveText())
+    }
+
     @Test fun editorMovesAPlacedPieceWithoutATool() {
         c.openEditor()
         c.editorTap(sq("e2")); assertEquals(sq("e2"), c.state.value.editor!!.moveFrom)

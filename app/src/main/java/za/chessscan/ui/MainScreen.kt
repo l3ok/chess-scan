@@ -117,7 +117,8 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                 FilterChip(selected = !pos.whiteToMove, onClick = { c.setSideToMove(false) }, label = { Text("Black") })
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { c.flipBoard() }) { Text("Flip") }
-                TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("Undo") }
+                TextButton(onClick = { c.undo() }, enabled = state.game.moves.isNotEmpty()) { Text("◀ Back") }
+                TextButton(onClick = { c.redo() }, enabled = state.canForward) { Text("▶") }
             }
 
             if (learn == null && online == null && train == null) BestMoves(state, c)

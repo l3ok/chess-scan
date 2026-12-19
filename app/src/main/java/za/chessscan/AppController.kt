@@ -181,8 +181,12 @@ data class UiState(
     val online: OnlineUi? = null,
     /** Puzzle, drill, quiz or opening-card session, if one is running. */
     val train: TrainRun? = null,
+    /** Moves taken back with Back, next one first; valid only while the board is at [forwardFen]. */
+    val forward: List<Move> = emptyList(),
+    val forwardFen: String = "",
 ) {
     val position: Position get() = game.position
+    val canForward: Boolean get() = forward.isNotEmpty() && vsEngine == null && forwardFen == position.toFen()
     val engineToMove: Boolean get() = vsEngine != null && position.whiteToMove != vsEngine.userWhite
 }
 
@@ -392,8 +396,20 @@ class AppController(
         if (_state.value.learn != null) { learnMove(m); return }
         if (_state.value.online != null) { onlineMove(m); return }
         _state.value.train.let { if (it != null && it !is DrillRun) { trainer.onMove(m); return } }
-        _state.update { it.copy(game = it.game.play(m), selected = null, targets = emptySet(), promotion = null) }
+        _state.update {
+            val g = it.game.play(m)
+            val keep = it.canForward && it.forward.first() == m
+            it.copy(game = g, selected = null, targets = emptySet(), promotion = null,
+                forward = if (keep) it.forward.drop(1) else emptyList(), forwardFen = g.position.toFen())
+        }
         refresh()
+    }
+
+    /** Plays again the move taken back with [undo] (free analysis only). */
+    fun redo() {
+        val s = _state.value
+        if (!s.canForward || s.learn != null || s.online != null || s.train != null) return
+        playMove(s.forward.first())
     }
 
     /** Plays the engine suggestion with the given 1-based rank (from the current analysis). */
@@ -411,7 +427,8 @@ class AppController(
         var g = s.game.undo()
         val vs = s.vsEngine
         if (vs != null && g.moves.isNotEmpty() && g.position.whiteToMove != vs.userWhite) g = g.undo()
-        _state.update { it.copy(game = g, selected = null, targets = emptySet(), promotion = null) }
+        val back = if (vs == null) listOf(s.game.moves.last().move) + (if (s.canForward) s.forward else emptyList()) else emptyList()
+        _state.update { it.copy(game = g, selected = null, targets = emptySet(), promotion = null, forward = back, forwardFen = g.position.toFen()) }
         refresh()
     }
 
