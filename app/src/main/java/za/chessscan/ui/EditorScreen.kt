@@ -38,13 +38,13 @@ fun EditorScreen(e: EditorState, c: AppController) {
                     Text(
                         "Check this against your board before analysing. Recognition from a photo is best-effort" +
                             (if (e.suspect.isNotEmpty()) " — yellow squares are the ones it was least sure about" else "") +
-                            ". Pick a piece below, then tap a square to place it (tap it again to remove).",
+                            ". Tap a piece, then another square, to move it; or pick a piece below and tap a square to place it (tap it again to remove).",
                         Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
             BoardView(
-                board = e.board, flipped = e.flipped, suspect = e.suspect,
+                board = e.board, flipped = e.flipped, suspect = e.suspect, selected = e.moveFrom.takeIf { it >= 0 },
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)), onTap = c::editorTap,
             )
             // piece palette

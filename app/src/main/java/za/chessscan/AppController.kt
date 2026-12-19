@@ -153,6 +153,8 @@ data class EditorState(
     val fromPhoto: Boolean = false,
     /** Squares the recogniser was unsure about (highlighted for checking). */
     val suspect: Set<Int> = emptySet(),
+    /** With no tool chosen: the square of the piece picked up, to be moved with the next tap (-1 = none). */
+    val moveFrom: Int = -1,
 )
 
 data class UiState(
@@ -903,11 +905,13 @@ class AppController(
 
     private fun editor(f: (EditorState) -> EditorState) = _state.update { s -> s.editor?.let { s.copy(editor = f(it).validated()) } ?: s }
 
-    fun editorSelectTool(tool: Int) = editor { it.copy(tool = if (it.tool == tool) -1 else tool) }
+    fun editorSelectTool(tool: Int) = editor { it.copy(tool = if (it.tool == tool) -1 else tool, moveFrom = -1) }
 
     fun editorTap(sq: Int) = editor { e ->
-        if (e.tool < 0) e
-        else e.copy(board = e.board.toMutableList().also { it[sq] = if (it[sq] == e.tool) EMPTY else e.tool }, suspect = e.suspect - sq)
+        if (e.tool >= 0) e.copy(board = e.board.toMutableList().also { it[sq] = if (it[sq] == e.tool) EMPTY else e.tool }, suspect = e.suspect - sq, moveFrom = -1)
+        else if (e.moveFrom < 0) { if (e.board[sq] != EMPTY) e.copy(moveFrom = sq) else e }
+        else if (sq == e.moveFrom) e.copy(moveFrom = -1)
+        else e.copy(board = e.board.toMutableList().also { it[sq] = it[e.moveFrom]; it[e.moveFrom] = EMPTY }, suspect = e.suspect - sq - e.moveFrom, moveFrom = -1)
     }
 
     fun editorSetTurn(white: Boolean) = editor { it.copy(whiteToMove = white, epFile = -1) }

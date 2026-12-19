@@ -148,6 +148,16 @@ class AppControllerTest {
         assertTrue(searches().last().startsWith("position fen 4k3/8/8/8/8/8/8/3QK3 b"))
     }
 
+    @Test fun editorMovesAPlacedPieceWithoutATool() {
+        c.openEditor()
+        c.editorTap(sq("e2")); assertEquals(sq("e2"), c.state.value.editor!!.moveFrom)
+        c.editorTap(sq("e4"))
+        val e = c.state.value.editor!!
+        assertEquals(EMPTY, e.board[sq("e2")]); assertEquals(makePiece(PAWN, true), e.board[sq("e4")]); assertEquals(-1, e.moveFrom)
+        c.editorTap(sq("e5")); assertEquals(-1, c.state.value.editor!!.moveFrom)   // empty square: nothing to pick up
+        c.editorTap(sq("a1")); c.editorTap(sq("a1")); assertEquals(-1, c.state.value.editor!!.moveFrom)   // tap again to put it back
+    }
+
     @Test fun editorCastlingRightsOnlyKeptWhenPiecesAreHome() {
         c.openEditor()
         assertEquals(15, go(c).editor!!.castling)
