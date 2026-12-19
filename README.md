@@ -7,7 +7,7 @@ Android app: photograph a chess board, read the position, and get Stockfish's fi
 * **Best moves** – Stockfish 19 (MultiPV 5) with numbered arrows on the board, an evaluation bar and score (positive = White ahead),
   each line's continuation in SAN. Tap a suggestion to play it.
 * **Next to move** – White/Black toggle under the board (re-analyses immediately).
-* **New game** – choose your side (or random), an opening from a built-in list of 45 named lines, and optionally play against Stockfish
+* **New game** – choose your side (or random), an opening from a built-in list of 48 named lines, and optionally play against Stockfish
   at a chosen strength (about 1320–3190 Elo).
 * **Edit board** – place/remove pieces, set side to move, castling rights and en-passant.
 * **Learn** – study an opening move by move, practise it from memory, or test yourself; learned lines come back for review on a

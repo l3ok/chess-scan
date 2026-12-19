@@ -5,6 +5,11 @@ data class ReleaseNote(val version: Int, val title: String, val items: List<Stri
 /** Newest first. Add an entry here for every release that users should hear about; the version is the Android versionCode. */
 object ReleaseNotes {
     val all: List<ReleaseNote> = listOf(
+        ReleaseNote(6, "Version 6", listOf(
+            "Online: gift your opponent an engine hint (up to three per game). They choose when to spend it on their own turn; their own engine then shows one move as an arrow.",
+            "Analysis now has ◀ Back and ▶ buttons to step through the moves, and you can play both sides yourself.",
+            "Edit board: tap a piece, then another square, to move it.",
+        )),
         ReleaseNote(5, "Version 5", listOf(
             "New Train menu. Tactics puzzles (mate in 1-3, forks, pins, skewers, back-rank mates, discovered attacks, hanging pieces), easiest first, with your progress remembered.",
             "Opening traps: punish famous tricks such as Légal's mate, the Fried Liver and the Elephant trap.",
