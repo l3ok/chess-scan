@@ -83,7 +83,7 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
             Banner(state)
 
             if (learn == null && online == null && train == null) {
-                if (state.vsEngine == null || state.settings.showHints) {
+                if (state.settings.showHints) {
                     ScoreHeader(best, analysis?.depth ?: 0, state)
                     EvalBar(best)
                 }
@@ -133,11 +133,6 @@ fun MainScreen(state: UiState, c: AppController, onScan: () -> Unit, savedScans:
                     Text(
                         "Playing ${if (it.userWhite) "White" else "Black"} against Stockfish (about ${it.elo} Elo)",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-                    )
-                    Text("Suggestions", style = MaterialTheme.typography.bodySmall)
-                    Switch(
-                        checked = state.settings.showHints, onCheckedChange = { c.updateSettings(state.settings.copy(showHints = it)) },
-                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                     TextButton(onClick = { c.endEngineGame() }) { Text("Stop playing") }
                 }
@@ -230,6 +225,16 @@ private fun BestMoves(state: UiState, c: AppController) {
         Text("Best moves", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         if (state.thinking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         else if (a != null) Text("done", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        Spacer(Modifier.width(12.dp))
+        Text("Suggestions", style = MaterialTheme.typography.bodySmall)
+        Switch(
+            checked = state.settings.showHints, onCheckedChange = { c.updateSettings(state.settings.copy(showHints = it)) },
+            modifier = Modifier.padding(start = 6.dp),
+        )
+    }
+    if (!state.settings.showHints) {
+        Text("Suggestions are off.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
+        return
     }
     if (a == null || a.lines.isEmpty()) {
         Text(
@@ -237,7 +242,6 @@ private fun BestMoves(state: UiState, c: AppController) {
                 state.engineToMove -> "Waiting for the engine's reply…"
                 state.problems.isNotEmpty() -> "Fix the position to get suggestions."
                 state.result != null -> "Game over."
-                state.vsEngine != null && !state.settings.showHints -> "Hints are off (Settings)."
                 else -> "Thinking…"
             },
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary,

@@ -70,6 +70,7 @@ class Trainer(
         when (host.ui.train) {
             is PuzzleRun -> puzzleMove(m)
             is QuizRun -> quizMove(m)
+            is LessonRun -> lessonMove(m)
             else -> {}
         }
     }
@@ -155,6 +156,48 @@ class Trainer(
         if (run.over) return
         val m = run.line[run.index]
         setRun { run.copy(revealed = true, hint = m, feedback = "The solution starts with ${s.position.san(m)}.") }
+    }
+
+    // ---- theory lessons -----------------------------------------------------------------------------------------
+
+    fun lessonDone(id: String): Boolean = id in progress.lessons
+
+    fun startLesson(lesson: Lesson) = showStep(lesson, 0, first = true)
+
+    private fun showStep(lesson: Lesson, index: Int, first: Boolean = false) {
+        val step = lesson.steps[index]
+        val game = step.game()
+        val run = LessonRun(lesson, index, answered = step.moves.isEmpty())
+        val flipped = !game.position.whiteToMove
+        if (first) begin(game, flipped, run)
+        else host.update { it.copy(game = game, flipped = flipped, train = run, selected = null, targets = emptySet(), promotion = null) }
+    }
+
+    private fun lessonMove(m: Move) {
+        val s = host.ui
+        val run = s.train as? LessonRun ?: return
+        if (!run.asking) return
+        val accepted = run.current.moves.mapNotNull { s.position.parseUci(it) }
+        if (accepted.any { it.from == m.from && it.to == m.to && it.promo == m.promo }) {
+            val game = s.game.play(m)
+            host.update { it.copy(game = game, selected = null, targets = emptySet(), promotion = null,
+                train = run.copy(answered = true, hint = null, feedback = "${game.moves.last().san} — ${run.current.praise}")) }
+        } else {
+            val tries = run.wrongTries + 1
+            host.update { it.copy(selected = null, targets = emptySet(), promotion = null,
+                train = run.copy(wrongTries = tries, hint = if (tries >= 2) accepted.firstOrNull() else null,
+                    feedback = if (tries >= 2) "Not that one. The arrow shows a good move." else "Not quite — try again.")) }
+        }
+    }
+
+    fun lessonNext() {
+        val run = host.ui.train as? LessonRun ?: return
+        if (!run.answered || run.finished) return
+        if (run.step + 1 < run.lesson.steps.size) showStep(run.lesson, run.step + 1)
+        else {
+            save { it.copy(lessons = it.lessons + run.lesson.id) }
+            setRun { run.copy(finished = true, hint = null, feedback = "Lesson complete.") }
+        }
     }
 
     // ---- drills --------------------------------------------------------------------------------------------------

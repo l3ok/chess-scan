@@ -21,6 +21,8 @@ import java.util.Locale
 class ScanSession(val bitmap: Bitmap, val pixels: ArrayPixels) {
     var corners by mutableStateOf(defaultCorners(bitmap.width, bitmap.height))
     var rotation by mutableStateOf(0)
+    /** The corners were found automatically (a screenshot). */
+    var detected = false
     var recognition: Recognition? = null
 
     companion object {
@@ -42,6 +44,8 @@ class ScanCoordinator(private val context: Context) {
 
     private val net: PieceNet by lazy { context.assets.open("piece_net.bin").use { PieceNet.load(it) } }
 
+    private val screenNet: PieceNet by lazy { context.assets.open("flat_net.bin").use { PieceNet.load(it) } }
+
     fun clear() { session = null; error = null; busy = false }
 
     /** Used by tests and previews to supply a photo without going through the picker. */
@@ -59,7 +63,9 @@ class ScanCoordinator(private val context: Context) {
                 }
                 val px = IntArray(bmp.width * bmp.height)
                 bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-                ScanSession(bmp, ArrayPixels(bmp.width, bmp.height, px))
+                ScanSession(bmp, ArrayPixels(bmp.width, bmp.height, px)).also { s ->
+                    BoardDetector.detect(s.pixels)?.let { s.corners = it; s.detected = true }
+                }
             }
             session = s
         } catch (t: Throwable) {
@@ -76,7 +82,7 @@ class ScanCoordinator(private val context: Context) {
         val s = session ?: return null
         busy = true; error = null
         return try {
-            val r = withContext(Dispatchers.Default) { BoardRecognizer.recognize(s.pixels, s.corners, s.rotation, net) }
+            val r = withContext(Dispatchers.Default) { BoardRecognizer.recognize(s.pixels, s.corners, s.rotation, net, screenNet) }
             if (r == null) error = "The corners don't form a board — drag them onto the four corners of the squares."
             s.recognition = r
             r

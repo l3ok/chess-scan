@@ -72,13 +72,15 @@ object BoardRecognizer {
     }
 
     /** [corners] are the board's TL, TR, BR, BL in the photo. Returns null if the corners are degenerate. */
-    fun recognize(img: PixelSource, corners: List<Pt>, rotation: Int, net: PieceNet): Recognition? {
+    fun recognize(img: PixelSource, corners: List<Pt>, rotation: Int, net: PieceNet, screenNet: PieceNet? = null): Recognition? {
+        // A screenshot is read by its own network, which looks at exactly one square at a time.
+        val flat = screenNet != null && BoardDetector.isFlat(img, corners)
         val hm = Homography.board(corners) ?: return null
         val probs = Array(64) { FloatArray(PieceNet.CLASSES) }
         val buf = FloatArray(3 * Geometry.CROP_H * Geometry.CROP_W)
         for (row in 0 until 8) for (col in 0 until 8) {
-            Cropper.crop(img, hm, col, row, buf)
-            probs[cellToSquare(col, row, rotation)] = BoardDecoder.softmax(net.logits(buf))
+            if (flat) Cropper.crop(img, hm, col, row, buf, 0.0, 1.0, 0.0, 1.0) else Cropper.crop(img, hm, col, row, buf)
+            probs[cellToSquare(col, row, rotation)] = BoardDecoder.softmax((if (flat) screenNet!! else net).logits(buf))
         }
         return BoardDecoder.decode(probs)
     }

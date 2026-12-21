@@ -5,6 +5,11 @@ data class ReleaseNote(val version: Int, val title: String, val items: List<Stri
 /** Newest first. Add an entry here for every release that users should hear about; the version is the Android versionCode. */
 object ReleaseNotes {
     val all: List<ReleaseNote> = listOf(
+        ReleaseNote(8, "Version 8", listOf(
+            "Theory lessons in Train: opening principles, early queen attacks, forks, pins, skewers, discovered attacks, back-rank mates, basic endgames and middlegame ideas, with moves for you to find.",
+            "A Suggestions switch above the best-move list turns the engine's moves, arrows and score off whenever you like, not only when playing Stockfish.",
+            "Screenshots of on-screen boards are now read far better, and the board is found for you.",
+        )),
         ReleaseNote(7, "Version 7", listOf(
             "Playing Stockfish: a Suggestions switch next to Stop playing turns the engine's best-move list, arrows and evaluation bar off and on at any time.",
         )),

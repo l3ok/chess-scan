@@ -17,6 +17,7 @@ import za.chessscan.train.*
 /** The arrow to draw for a hint or a revealed answer, if any. */
 fun trainArrowMove(t: TrainRun?) = when (t) {
     is PuzzleRun -> t.hint
+    is LessonRun -> t.hint
     is DrillRun -> t.hint
     is QuizRun -> if (t.phase == QuizPhase.ANSWERED && t.revealed) t.best else null
     else -> null
@@ -31,6 +32,7 @@ fun TrainPanel(run: TrainRun, state: UiState, c: AppController, onPickAnother: (
                 is DrillRun -> DrillBody(run, state, c)
                 is QuizRun -> QuizBody(run, state, c)
                 is CardRun -> CardBody(run, c)
+                is LessonRun -> LessonBody(run, c)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onPickAnother) { Text("Other training") }
@@ -66,6 +68,23 @@ private fun PuzzleBody(r: PuzzleRun, state: UiState, c: AppController) {
         else {
             FilledTonalButton(onClick = c.trainer::puzzleHint, enabled = r.hint == null) { Text("Hint") }
             FilledTonalButton(onClick = c.trainer::puzzleReveal) { Text("Show solution") }
+        }
+    }
+}
+
+@Composable
+private fun LessonBody(r: LessonRun, c: AppController) {
+    Heading(r.lesson.title, "Theory  ·  step ${r.step + 1} of ${r.lesson.steps.size}")
+    Text(r.current.text, style = MaterialTheme.typography.bodyMedium)
+    Status(r.feedback ?: if (r.asking) "Your turn: make the move on the board." else null)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!r.finished) Button(onClick = c.trainer::lessonNext, enabled = r.answered) { Text(if (r.step + 1 < r.lesson.steps.size) "Next" else "Finish") }
+        else {
+            val drill = r.lesson.drill?.let { id -> (Drills.ENDGAMES.let(Drills::group) + Drills.group(Drills.SPARRING)).firstOrNull { it.id == id } }
+            val theme = r.lesson.puzzles
+            if (drill != null) Button(onClick = { c.trainer.startDrill(drill) }) { Text("Practise it") }
+            else if (theme != null) Button(onClick = { c.trainer.startPuzzles(theme) }) { Text("Practise it") }
+            FilledTonalButton(onClick = { c.trainer.startLesson(r.lesson) }) { Text("Again") }
         }
     }
 }
@@ -183,6 +202,11 @@ fun TrainDialog(trainer: Trainer, canQuiz: Boolean, canReview: Boolean, dueCount
 fun TrainMenu(trainer: Trainer, canQuiz: Boolean, canReview: Boolean, dueCount: Int, onOpenLearn: () -> Unit, onStart: (() -> Unit) -> Unit) {
     val themes = trainer.themeRows()
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        for ((group, lessons) in Lessons.all.groupBy { it.group }) {
+            SectionLabel("Theory — $group")
+            for (l in lessons) PickRow(l.title, l.blurb, if (trainer.lessonDone(l.id)) "✓" else "") { onStart { trainer.startLesson(l) } }
+        }
+
         SectionLabel("Tactics puzzles (easiest first)")
         PickRow("Mixed puzzles", "A bit of everything", "") { onStart { trainer.startPuzzles(PuzzleThemes.MIXED) } }
         for (t in themes) PickRow(t.label, t.blurb, "${t.solved} / ${t.total}", enabled = t.total > 0) { onStart { trainer.startPuzzles(t.key) } }

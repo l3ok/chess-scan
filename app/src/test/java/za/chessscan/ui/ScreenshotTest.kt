@@ -126,6 +126,17 @@ class ScreenshotTest {
         shot("train-card") { ChessTheme { MainScreen(UiState(game = o.toGame(), flipped = true, train = run), trainController, onScan = {}) } }
     }
 
+    @Test fun lessonScreen() {
+        val l = za.chessscan.train.Lessons.all.first { it.id == "ta-safety" }
+        val run = za.chessscan.train.LessonRun(l, 0, answered = true)
+        shot("train-lesson") { ChessTheme { MainScreen(UiState(game = l.steps[0].game(), train = run), trainController, onScan = {}) } }
+    }
+
+    @Test fun suggestionsOff() {
+        val state = UiState(settings = Settings(showHints = false), engineStatus = EngineStatus.READY)
+        shot("suggestions-off") { ChessTheme { MainScreen(state, controller, onScan = {}) } }
+    }
+
     @Test fun trainDialog() {
         shot("train-dialog") { ChessTheme { androidx.compose.material3.Surface { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.statusBarsPadding().padding(16.dp)) { TrainMenu(trainController.trainer, canQuiz = true, canReview = false, dueCount = 2, onOpenLearn = {}, onStart = {}) } } } }
     }

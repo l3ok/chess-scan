@@ -130,7 +130,7 @@ fun SettingsDialog(settings: Settings, onDismiss: () -> Unit, onChange: (Setting
                     for (n in listOf(1, 3, 5)) FilterChip(selected = settings.lines == n, onClick = { onChange(settings.copy(lines = n)) }, label = { Text("$n") })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show suggestions while I play the engine", Modifier.weight(1f))
+                    Text("Show engine suggestions", Modifier.weight(1f))
                     Switch(checked = settings.showHints, onCheckedChange = { onChange(settings.copy(showHints = it)) })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {

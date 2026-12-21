@@ -266,7 +266,7 @@ class AppController(
     fun resume() {
         val s = _state.value
         if (s.train is QuizRun) { trainer.resume(); return }
-        if (s.train is PuzzleRun || s.train is CardRun) return
+        if (s.train is PuzzleRun || s.train is CardRun || s.train is LessonRun) return
         if (s.online != null) { if (conn == null && lobby == null && seat != null && s.online.phase != OnlinePhase.FINISHED) connectGame(); return }
         if (s.editor != null || s.scan != null || s.thinking || s.analysis?.finished == true) return
         refresh()
@@ -315,7 +315,7 @@ class AppController(
     /** (Re)starts analysis, or the engine's reply, for the current position. */
     private fun refresh() {
         val tr = _state.value.train
-        if (tr is PuzzleRun || tr is CardRun || tr is QuizRun) return   // these never use the live analysis
+        if (tr is PuzzleRun || tr is CardRun || tr is QuizRun || tr is LessonRun) return   // these never use the live analysis
         engine?.stop()
         val s = _state.value
         if (s.learn != null || s.online != null) {   // learning an opening, or playing a person: no engine involvement
@@ -332,7 +332,7 @@ class AppController(
         if (s.train is DrillRun && trainer.drillFinished()) return
         val vs = s.vsEngine
         val engineTurn = vs != null && pos.whiteToMove != vs.userWhite
-        if (!engineTurn && vs != null && (!s.settings.showHints || s.train is DrillRun)) { ensureEngine(); return }
+        if (!engineTurn && (!s.settings.showHints || s.train is DrillRun)) { ensureEngine(); return }
         val e = ensureEngine() ?: return
         val safe = PositionValidator.sanitized(pos)
         val id = requestId
@@ -373,7 +373,7 @@ class AppController(
         if (s.promotion != null || s.editor != null || s.result != null || s.problems.isNotEmpty() || s.engineToMove) return
         if (s.learn != null && !s.learn.userTurn) return
         val tr = s.train
-        if (tr is CardRun || (tr is PuzzleRun && tr.over) || (tr is QuizRun && tr.phase != QuizPhase.ASKING) || (tr is DrillRun && tr.outcome != null)) return
+        if (tr is CardRun || (tr is LessonRun && !tr.asking) || (tr is PuzzleRun && tr.over) || (tr is QuizRun && tr.phase != QuizPhase.ASKING) || (tr is DrillRun && tr.outcome != null)) return
         if (s.online != null && !(s.online.active && s.position.whiteToMove == s.online.youWhite)) return
         val pos = s.position
         val sel = s.selected

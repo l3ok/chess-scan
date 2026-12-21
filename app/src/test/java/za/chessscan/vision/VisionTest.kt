@@ -116,6 +116,11 @@ class VisionTest {
         assertNotEquals(makePiece(PAWN, true), r.board[squareFromName("a3")])
     }
 
+    @Test fun screenshotNetworkLoads() {
+        val net = java.io.File("src/main/assets/flat_net.bin").inputStream().use { PieceNet.load(it) }
+        assertEquals(13, net.logits(FloatArray(3 * Geometry.CROP_H * Geometry.CROP_W)).size)
+    }
+
     @Test fun classMappingRoundTrips() {
         for (c in 0..12) assertEquals(c, BoardDecoder.pieceToClass(BoardDecoder.classToPiece(c)))
         assertEquals(makePiece(KING, false), BoardDecoder.classToPiece(12)); assertEquals(makePiece(PAWN, true), BoardDecoder.classToPiece(1))

@@ -66,6 +66,7 @@ fun ScanScreen(c: AppController, scan: ScanCoordinator) {
                     "• Get the whole board in the frame, as close to overhead as you can.\n" +
                         "• Even light, no strong shadows or glare.\n" +
                         "• Keep the board's four corners inside the photo.\n" +
+                        "• Screenshots of on-screen boards work too: the board is found for you.\n" +
                         "• You'll mark the corners next, then check and fix the result before analysing.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -100,7 +101,7 @@ private fun AdjustPhoto(session: ScanSession) {
     val bmp = session.bitmap
     val image = remember(bmp) { bmp.asImageBitmap() }
     val corners = session.corners
-    Text("Drag the four handles onto the outer corners of the 8×8 squares.", style = MaterialTheme.typography.bodyMedium)
+    Text(if (session.detected) "Board found. Check the grid lines, then tap Recognise." else "Drag the four handles onto the outer corners of the 8×8 squares.", style = MaterialTheme.typography.bodyMedium)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx() }

@@ -8,10 +8,12 @@ data class TrainProgress(
     val drills: Set<String> = emptySet(),
     /** Key is "<opening name>|W" or "|B" for the side being learned. */
     val cards: Map<String, OpeningCard> = emptyMap(),
+    val lessons: Set<String> = emptySet(),
 ) {
     fun encode(): String = buildString {
         for (id in puzzles.sorted()) append("p\t").append(id).append('\n')
         for (id in drills.sorted()) append("d\t").append(id).append('\n')
+        for (id in lessons.sorted()) append("l\t").append(id).append('\n')
         for ((k, c) in cards.toSortedMap()) append("o\t").append(k).append('\t').append(c.box).append('\t').append(c.dueMs).append('\n')
     }
 
@@ -23,6 +25,7 @@ data class TrainProgress(
                 when {
                     f.size >= 2 && f[0] == "p" -> p = p.copy(puzzles = p.puzzles + f[1])
                     f.size >= 2 && f[0] == "d" -> p = p.copy(drills = p.drills + f[1])
+                    f.size >= 2 && f[0] == "l" -> p = p.copy(lessons = p.lessons + f[1])
                     f.size >= 4 && f[0] == "o" -> {
                         val box = f[2].toIntOrNull(); val due = f[3].toLongOrNull()
                         if (box != null && due != null) p = p.copy(cards = p.cards + (f[1] to OpeningCard(box.coerceIn(0, Spaced.MAX_BOX), due)))

@@ -13,6 +13,8 @@ Third-party material it bundles or builds on, and how it is licensed:
 - **Piece-recognition network** (`app/src/main/assets/piece_net.bin`) — trained on synthetic renders of several open piece sets
   (fetched by `scripts/fetch-pieces.sh`, not stored in this repo; some are non-commercial licences) and on photos from the Roboflow
   RF100 "chess-pieces" dataset (Creative Commons). Only the trained weights and a few tiny test crops are included.
+- **Screenshot-reading network** (`app/src/main/assets/flat_net.bin`) — trained only on synthetic squares rendered from the same open
+  piece sets (some are non-commercial licences).
 - **Tactics puzzles** (`app/src/main/assets/puzzles.tsv`) — a selection of puzzles from the Lichess puzzle database
   (https://database.lichess.org/#puzzles), which is released under Creative Commons CC0 (public domain). The selection script is
   `training/make_puzzles.py`.

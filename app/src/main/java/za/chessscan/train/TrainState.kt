@@ -76,6 +76,20 @@ data class CardRun(
     val finished: Boolean get() = index >= questions.size
 }
 
+/** Working through a theory lesson; [answered] means the current step is done and the next can be opened. */
+data class LessonRun(
+    val lesson: Lesson,
+    val step: Int = 0,
+    val answered: Boolean = false,
+    val wrongTries: Int = 0,
+    val hint: Move? = null,
+    val feedback: String? = null,
+    val finished: Boolean = false,
+) : TrainRun {
+    val current: LessonStep get() = lesson.steps[step]
+    val asking: Boolean get() = !answered && !finished
+}
+
 data class ThemeRow(val key: String, val label: String, val blurb: String, val solved: Int, val total: Int)
 data class DrillRow(val drill: Drill, val done: Boolean)
 data class DueOpening(val opening: Opening, val userWhite: Boolean)

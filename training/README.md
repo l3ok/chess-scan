@@ -20,5 +20,9 @@ Python 3.12 venv with torch, numpy, pillow, cairosvg, opencv-python-headless, sc
 photo (the dataset repeats the same games across its splits). Score it with `eval_grid2.py data/net_clean.pt`.
 `e2e_real.py` and `corners.json` are the earlier hand-marked check (those hand marks were off by up to ~30 px; superseded by `calibrate.py`).
 
+## Screenshot network
+`python flat.py` renders single squares from the piece sets, trains the same `Net` on them (about half an hour on 4 cores) and writes
+`app/src/main/assets/flat_net.bin`. The app uses it when `BoardDetector` sees an upright, flat-coloured board; its crop is exactly one square.
+
 `common.py` defines the crop geometry and **must match** `app/src/main/java/za/chessscan/vision/Geometry.kt`
 (guarded by `VisionTest.cropsMatchThePythonTrainingPipeline`).

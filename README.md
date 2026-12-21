@@ -25,6 +25,8 @@ Needs JDK 17, the Android SDK (platform 34) and Gradle 8.9 (wrapper included).
 
 The recognition network (`app/src/main/assets/piece_net.bin`) is produced by `training/` (see `training/README.md`).
 
+Screenshots of on-screen boards are found automatically and read by a second network (`flat_net.bin`).
+
 **Recognition is best-effort.** On held-out photos of the one real board/piece set it was trained on, it reads about 94% of pieces correctly
 (about 2 wrong squares on a busy board); other boards, piece styles and lighting are untested and will be worse, which is why the
 result always opens in the editor first.

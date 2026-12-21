@@ -73,7 +73,8 @@ class ArrayPixels(override val width: Int, override val height: Int, private val
 
 object Cropper {
     /** Normalised CHW crop (values v/255 - 0.5) for cell ([col], [row]). */
-    fun crop(img: PixelSource, hm: Homography, col: Int, row: Int, out: FloatArray = FloatArray(3 * Geometry.CROP_H * Geometry.CROP_W)): FloatArray {
+    fun crop(img: PixelSource, hm: Homography, col: Int, row: Int, out: FloatArray = FloatArray(3 * Geometry.CROP_H * Geometry.CROP_W),
+             left: Double = Geometry.X0, right: Double = Geometry.X1, top: Double = Geometry.Y0, bottom: Double = Geometry.Y1): FloatArray {
         val w = Geometry.CROP_W
         val h = Geometry.CROP_H
         val ss = Geometry.SS
@@ -86,7 +87,7 @@ object Cropper {
             for (sj in 0 until ss) for (si in 0 until ss) {
                 val u = (i * ss + si + 0.5) / (w * ss)
                 val v = (j * ss + sj + 0.5) / (h * ss)
-                val p = hm.map(col + Geometry.X0 + u * (Geometry.X1 - Geometry.X0), row + Geometry.Y0 + v * (Geometry.Y1 - Geometry.Y0))
+                val p = hm.map(col + left + u * (right - left), row + top + v * (bottom - top))
                 val x = (p.x - 0.5).coerceIn(0.0, maxX)
                 val y = (p.y - 0.5).coerceIn(0.0, maxY)
                 val x0 = x.toInt(); val y0 = y.toInt()

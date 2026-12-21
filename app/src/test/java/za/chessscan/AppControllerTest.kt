@@ -415,4 +415,48 @@ class AppControllerTest {
         c.updateSettings(go(c).settings.copy(autoUpdateCheck = false, updateToken = "x", skippedVersion = 9))
         assertEquals(before, searches().size)
     }
+
+    @Test fun suggestionsCanBeSwitchedOffOutsideAnEngineGame() {
+        c.updateSettings(go(c).settings.copy(showHints = false))
+        val before = searches().size
+        play("e2", "e4")
+        assertEquals(before, searches().size)
+        assertNull(go(c).analysis)
+        assertFalse(go(c).thinking)
+        c.updateSettings(go(c).settings.copy(showHints = true))
+        assertTrue(go(c).thinking)
+    }
+
+    @Test fun everyLessonCanBeWorkedThroughWithoutTheEngine() {
+        val before = searches().size
+        for (l in za.chessscan.train.Lessons.all) {
+            c.trainer.startLesson(l)
+            for (step in l.steps) {
+                assertTrue(l.id, za.chessscan.chess.PositionValidator.validate(step.game().position).isEmpty())
+                for (m in step.moves) assertNotNull("${l.id} $m", step.game().position.parseUci(m))
+                step.moves.firstOrNull()?.let { play(it.substring(0, 2), it.substring(2, 4)) }
+                assertTrue(l.id, (go(c).train as za.chessscan.train.LessonRun).answered)
+                c.trainer.lessonNext()
+            }
+            assertTrue(l.id, (go(c).train as za.chessscan.train.LessonRun).finished)
+            assertTrue(c.trainer.lessonDone(l.id))
+        }
+        assertEquals(before, searches().size)
+        c.trainer.exit()
+    }
+
+    @Test fun wrongLessonMoveIsRefusedAndHintedOnTheSecondTry() {
+        c.trainer.startLesson(za.chessscan.train.Lessons.all.first { it.id == "ta-backrank" })
+        play("g1", "f1")
+        assertNull((go(c).train as za.chessscan.train.LessonRun).hint)
+        play("g1", "f1")
+        val run = go(c).train as za.chessscan.train.LessonRun
+        assertNotNull(run.hint)
+        assertFalse(run.answered)
+    }
+
+    @Test fun finishedLessonsSurviveSavingProgress() {
+        val p = za.chessscan.train.TrainProgress(lessons = setOf("ta-pin"))
+        assertEquals(p, za.chessscan.train.TrainProgress.decode(p.encode()))
+    }
 }
